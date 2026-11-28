@@ -35,6 +35,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -145,12 +146,19 @@ internal fun CalendarScreen(
         stateForPeriod
     }
     val dayActions = remember { BringIntoViewRequester() }
+    val firstShift = remember { BringIntoViewRequester() }
     val scrollScope = rememberCoroutineScope()
     val jump = work.todayTarget
     LaunchedEffect(jump, state.date, visibleShifts is WorkLoad.Ready) {
         if (jump == state.date && visibleShifts is WorkLoad.Ready) {
             filter = CalendarFilter.Shifts
-            dayActions.bringIntoView()
+            withFrameNanos { }
+            val day = state.date.toEpochDay()
+            if (shifts.startingOn(day).isNotEmpty() || shifts.continuingOn(day).isNotEmpty()) {
+                firstShift.bringIntoView()
+            } else {
+                dayActions.bringIntoView()
+            }
             work.todayTarget = null
         }
     }
@@ -230,10 +238,11 @@ internal fun CalendarScreen(
                                 Text(stringResource(it), color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
-                        for (shift in continues + starts) {
+                        for ((index, shift) in (continues + starts).withIndex()) {
                             ShiftCard(
                                 shift,
                                 continuation = shift.day != day,
+                                modifier = if (index == 0) Modifier.bringIntoViewRequester(firstShift) else Modifier,
                                 goTo = { model.select(LocalDate.ofEpochDay(shift.day)) },
                                 edit = {
                                     if (shift.cycleDay == null) editShift(shift.id)

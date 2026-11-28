@@ -368,8 +368,9 @@ internal fun ShiftCard(
     goTo: () -> Unit,
     edit: () -> Unit,
     worked: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Panel(Modifier.fillMaxWidth()) {
+    Panel(modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ShiftMarker(if (continuation) WorkMark.Carry else if (shift.night) WorkMark.Night else WorkMark.Day)
