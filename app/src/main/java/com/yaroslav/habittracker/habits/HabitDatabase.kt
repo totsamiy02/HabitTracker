@@ -29,6 +29,7 @@ import com.yaroslav.habittracker.timer.FocusSession
 import com.yaroslav.habittracker.timer.SessionHabit
 import com.yaroslav.habittracker.timer.TimerDao
 import com.yaroslav.habittracker.work.ShiftTemplate
+import com.yaroslav.habittracker.work.WorkCycle
 import com.yaroslav.habittracker.work.WorkDao
 import com.yaroslav.habittracker.work.WorkShift
 import java.time.DayOfWeek
@@ -118,6 +119,7 @@ data class HabitSnapshot(
     val tasks: List<ChecklistTask>,
     val shifts: List<WorkShift> = emptyList(),
     val templates: List<ShiftTemplate> = emptyList(),
+    val cycles: List<WorkCycle> = emptyList(),
 )
 
 @Dao
@@ -205,9 +207,13 @@ interface HabitDao {
     @Query("SELECT * FROM shift_templates ORDER BY id")
     suspend fun allTemplates(): List<ShiftTemplate>
 
+    @Query("SELECT * FROM work_cycles ORDER BY startDay")
+    suspend fun allWorkCycles(): List<WorkCycle>
+
     @Transaction
     suspend fun snapshot() = HabitSnapshot(
-        allHabits(), allCompletions(), allSessions(), allLinks(), allPlans(), allSkips(), allTasks(), allShifts(), allTemplates(),
+        allHabits(), allCompletions(), allSessions(), allLinks(), allPlans(), allSkips(), allTasks(),
+        allShifts(), allTemplates(), allWorkCycles(),
     )
 }
 
@@ -215,12 +221,12 @@ interface HabitDao {
     entities = [
         Habit::class, HabitCompletion::class, FocusSession::class, SessionHabit::class,
         ActiveTimer::class, DayPlan::class, PlanSkip::class, ChecklistTask::class,
-        WorkShift::class, ShiftTemplate::class,
+        WorkShift::class, ShiftTemplate::class, WorkCycle::class,
     ],
-    version = 5,
+    version = 6,
     autoMigrations = [
         AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3),
-        AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5),
+        AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6),
     ],
 )
 abstract class HabitDatabase : RoomDatabase() {

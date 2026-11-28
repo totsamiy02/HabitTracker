@@ -12,6 +12,7 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -139,6 +140,46 @@ class CalendarMigrationTest {
                     before.copy(shifts = listOf(shift.copy(id = shiftId)), templates = listOf(template.copy(id = templateId, title = "Новая"))),
                     database.habits().snapshot(),
                 )
+            } finally {
+                database.close()
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+        Unit
+    }
+
+    @Test
+    fun versionFiveShiftsAndTemplatesSurviveCycleMigration() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "cycle-migration-${UUID.randomUUID()}.db"
+        val template = ShiftTemplate(4, "Ночная", true, ShiftHours(1320, 360, 30), 40_000)
+        try {
+            context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { old ->
+                createSchema(old, readSchema(5), 5)
+                old.execSQL(
+                    """
+                    INSERT INTO shift_templates (id, title, night, hourlyKopecks, startMinute, endMinute, breakMinutes)
+                    VALUES (4, 'Ночная', 1, 40000, 1320, 360, 30)
+                    """.trimIndent(),
+                )
+                old.execSQL(
+                    """
+                    INSERT INTO work_shifts (id, day, title, night, hourlyKopecks, startMinute, endMinute,
+                        breakMinutes, actual_startMinute, actual_endMinute, actual_breakMinutes)
+                    VALUES (3, 20000, 'Ночная', 1, 40000, 1320, 360, 30, 1300, 350, 20)
+                    """.trimIndent(),
+                )
+            }
+            val database = Room.databaseBuilder(context, HabitDatabase::class.java, name).build()
+            try {
+                val snapshot = database.habits().snapshot()
+                val shift = snapshot.shifts.single()
+                assertEquals(template.shift(20_000).copy(id = 3, actual = ShiftHours(1300, 350, 20)), shift)
+                assertNull(shift.cycleDay)
+                assertFalse(shift.cancelled)
+                assertEquals(listOf(template), snapshot.templates)
+                assertTrue(snapshot.cycles.isEmpty())
             } finally {
                 database.close()
             }

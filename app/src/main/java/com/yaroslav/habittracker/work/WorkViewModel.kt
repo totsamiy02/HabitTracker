@@ -6,6 +6,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import java.time.LocalDate
+import java.time.ZonedDateTime
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import com.yaroslav.habittracker.HabitTrackerApplication
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -13,6 +17,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
@@ -27,7 +34,9 @@ internal sealed interface WorkLoad<out T> {
 }
 
 internal class WorkViewModel(application: Application) : AndroidViewModel(application) {
-    private val dao = (application as HabitTrackerApplication).database.work()
+    private val database = (application as HabitTrackerApplication).database
+    private val dao = database.work()
+    private val repository = WorkRepository(database)
     private val attempt = MutableStateFlow(0)
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -35,10 +44,21 @@ internal class WorkViewModel(application: Application) : AndroidViewModel(applic
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), WorkLoad.Loading)
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    fun observe(period: WorkPeriod, includeOvernight: Boolean = false) = attempt.flatMapLatest {
-        dao.observeShifts(period.from.toEpochDay() - if (includeOvernight) 1L else 0L, period.through.toEpochDay())
-            .asLoad()
-    }
+    val schedule = attempt.flatMapLatest { repository.observe().asLoad() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), WorkLoad.Loading)
+
+    fun observe(period: WorkPeriod, includeOvernight: Boolean = false) = schedule.map { state ->
+        state.mapReady { data ->
+            val first = period.from.toEpochDay() - if (includeOvernight) 1L else 0L
+            data.shifts(first, period.through.toEpochDay())
+        }
+    }.flowOn(Dispatchers.Default)
+
+    val upcoming = combine(schedule, localClock()) { state, now ->
+        state.mapReady { it.upcoming(now) }
+    }.flowOn(Dispatchers.Default)
+
+    var todayTarget by mutableStateOf<LocalDate?>(null)
 
     var reportChoice by mutableStateOf(ReportChoice())
 
@@ -52,8 +72,7 @@ internal class WorkViewModel(application: Application) : AndroidViewModel(applic
     fun beginEdit() { failed = false }
 
     fun save(shift: WorkShift, finished: () -> Unit) = write(finished) {
-        require(shift.isValid())
-        if (shift.id == 0L) dao.insertShift(shift) else check(dao.updateShift(shift) == 1)
+        repository.save(shift)
     }
 
     fun save(template: ShiftTemplate, finished: () -> Unit) = write(finished) {
@@ -61,7 +80,11 @@ internal class WorkViewModel(application: Application) : AndroidViewModel(applic
         if (template.id == 0L) dao.insertTemplate(template) else check(dao.updateTemplate(template) == 1)
     }
 
-    fun delete(shift: WorkShift, finished: () -> Unit) = write(finished) { dao.deleteShift(shift) }
+    fun save(cycle: WorkCycle, expected: List<WorkCycle>, finished: () -> Unit) = write(finished) {
+        repository.save(cycle, expected)
+    }
+
+    fun delete(shift: WorkShift, finished: () -> Unit) = write(finished) { repository.delete(shift) }
     fun delete(template: ShiftTemplate, finished: () -> Unit) = write(finished) { dao.deleteTemplate(template) }
 
     private fun write(finished: () -> Unit, block: suspend () -> Unit) {
@@ -86,3 +109,17 @@ internal class WorkViewModel(application: Application) : AndroidViewModel(applic
 private fun <T> Flow<T>.asLoad() = map<T, WorkLoad<T>> { WorkLoad.Ready(it) }
     .onStart { emit(WorkLoad.Loading) }
     .catch { emit(WorkLoad.Failed) }
+
+private inline fun <T, R> WorkLoad<T>.mapReady(transform: (T) -> R): WorkLoad<R> = when (this) {
+    WorkLoad.Loading -> WorkLoad.Loading
+    WorkLoad.Failed -> WorkLoad.Failed
+    is WorkLoad.Ready -> WorkLoad.Ready(transform(value))
+}
+
+private fun localClock() = flow {
+    while (true) {
+        val now = ZonedDateTime.now()
+        emit(now)
+        delay(60_000L - now.second * 1_000L - now.nano / 1_000_000L)
+    }
+}

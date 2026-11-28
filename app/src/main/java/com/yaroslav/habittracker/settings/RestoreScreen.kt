@@ -119,6 +119,8 @@ private fun BackupReview(copy: BackupCounts, current: BackupCounts? = null) {
             ReviewRow(R.string.task_tab, copy.tasks, current?.tasks)
             ReviewRow(R.string.work_shifts, copy.shifts, current?.shifts)
             ReviewRow(R.string.work_templates, copy.templates, current?.templates)
+            ReviewRow(R.string.work_backup_cycles, copy.cycles, current?.cycles)
+            ReviewRow(R.string.work_backup_skips, copy.shiftSkips, current?.shiftSkips)
             Text(stringResource(R.string.backup_mosaic), style = MaterialTheme.typography.bodySmall)
         }
     }

@@ -266,6 +266,7 @@ private fun HabitTrackerApp(
                             state = state,
                             habits = habits,
                             calendar = calendar,
+                            work = work,
                             tasks = tasks,
                             timer = timer,
                             active = active,

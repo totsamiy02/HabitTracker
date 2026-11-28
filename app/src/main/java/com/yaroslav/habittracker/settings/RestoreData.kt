@@ -14,6 +14,7 @@ import com.yaroslav.habittracker.tasks.ChecklistTask
 import com.yaroslav.habittracker.timer.FocusSession
 import com.yaroslav.habittracker.timer.SessionHabit
 import com.yaroslav.habittracker.work.ShiftTemplate
+import com.yaroslav.habittracker.work.WorkCycle
 import com.yaroslav.habittracker.work.WorkShift
 
 internal data class BackupCounts(
@@ -24,12 +25,17 @@ internal data class BackupCounts(
     val tasks: Int,
     val shifts: Int = 0,
     val templates: Int = 0,
+    val cycles: Int = 0,
+    val shiftSkips: Int = 0,
 ) {
-    val hasRecords: Boolean get() = habits + marks + sessions + plans + tasks + shifts + templates > 0
+    val hasRecords: Boolean get() = habits + marks + sessions + plans + tasks + shifts + templates + cycles + shiftSkips > 0
 }
 
 internal fun HabitSnapshot.counts() =
-    BackupCounts(habits.size, completions.size, sessions.size, plans.size, tasks.size, shifts.size, templates.size)
+    BackupCounts(
+        habits.size, completions.size, sessions.size, plans.size, tasks.size,
+        shifts.count { !it.cancelled }, templates.size, cycles.size, shifts.count { it.cancelled },
+    )
 
 @Dao
 internal interface RestoreDao {
@@ -41,8 +47,10 @@ internal interface RestoreDao {
             (SELECT count(*) FROM focus_sessions) AS sessions,
             (SELECT count(*) FROM day_plans) AS plans,
             (SELECT count(*) FROM tasks) AS tasks,
-            (SELECT count(*) FROM work_shifts) AS shifts,
-            (SELECT count(*) FROM shift_templates) AS templates
+            (SELECT count(*) FROM work_shifts WHERE cancelled = 0) AS shifts,
+            (SELECT count(*) FROM shift_templates) AS templates,
+            (SELECT count(*) FROM work_cycles) AS cycles,
+            (SELECT count(*) FROM work_shifts WHERE cancelled = 1) AS shiftSkips
         """,
     )
     suspend fun counts(): BackupCounts
@@ -64,6 +72,12 @@ internal interface RestoreDao {
 
     @Query("DELETE FROM shift_templates")
     suspend fun clearTemplates()
+
+    @Query("DELETE FROM work_cycles")
+    suspend fun clearCycles()
+
+    @Insert
+    suspend fun insertCycles(items: List<WorkCycle>)
 
     @Insert
     suspend fun insertHabits(items: List<Habit>)
@@ -115,6 +129,7 @@ internal class RestoreRepository(private val database: HabitDatabase) {
         dao.clearTasks()
         dao.clearShifts()
         dao.clearTemplates()
+        dao.clearCycles()
         dao.insertHabits(snapshot.habits)
         dao.insertMarks(snapshot.completions)
         dao.insertPlans(snapshot.plans)
@@ -124,6 +139,7 @@ internal class RestoreRepository(private val database: HabitDatabase) {
         dao.insertTasks(snapshot.tasks)
         dao.insertShifts(snapshot.shifts)
         dao.insertTemplates(snapshot.templates)
+        dao.insertCycles(snapshot.cycles)
         RestoreResult.Applied
     }
 }

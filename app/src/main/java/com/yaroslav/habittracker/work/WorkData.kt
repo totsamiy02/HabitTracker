@@ -1,5 +1,6 @@
 package com.yaroslav.habittracker.work
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Delete
 import androidx.room.Embedded
@@ -8,6 +9,7 @@ import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import com.yaroslav.habittracker.calendar.CALENDAR_YEARS
 import java.time.DayOfWeek
@@ -29,7 +31,7 @@ data class ShiftHours(val startMinute: Int, val endMinute: Int, val breakMinutes
             startMinute != endMinute && breakMinutes in 0 until duration
 }
 
-@Entity(tableName = "work_shifts", indices = [Index("day")])
+@Entity(tableName = "work_shifts", indices = [Index("day"), Index(value = ["cycleDay"], unique = true)])
 data class WorkShift(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val day: Long,
@@ -38,9 +40,12 @@ data class WorkShift(
     @Embedded val planned: ShiftHours,
     val hourlyKopecks: Long? = null,
     @Embedded(prefix = "actual_") val actual: ShiftHours? = null,
+    val cycleDay: Long? = null,
+    @ColumnInfo(defaultValue = "0") val cancelled: Boolean = false,
 ) {
     val hours: ShiftHours get() = actual ?: planned
-    internal fun isValid(): Boolean = day in WORK_FIRST_DATE.toEpochDay()..WORK_LAST_DATE.toEpochDay() &&
+    internal fun isValid(): Boolean = day in workDays && (cycleDay == null || cycleDay in workDays) &&
+        (!cancelled || (cycleDay != null && actual == null)) &&
         validShiftDetails(title, planned, hourlyKopecks) && (actual == null || actual.isValid())
 }
 
@@ -58,12 +63,13 @@ data class ShiftTemplate(
         hourlyKopecks = hourlyKopecks)
 }
 
-private fun validShiftDetails(title: String, hours: ShiftHours, hourlyKopecks: Long?) =
+internal fun validShiftDetails(title: String, hours: ShiftHours, hourlyKopecks: Long?) =
     title.isNotBlank() && title.length <= SHIFT_TITLE_LIMIT && hours.isValid() &&
         (hourlyKopecks == null || hourlyKopecks in 0L..MAX_HOURLY_KOPECKS)
 
 internal val WORK_FIRST_DATE: LocalDate = LocalDate.of(CALENDAR_YEARS.first, 1, 1)
 internal val WORK_LAST_DATE: LocalDate = LocalDate.of(CALENDAR_YEARS.last, 12, 31)
+internal val workDays = WORK_FIRST_DATE.toEpochDay()..WORK_LAST_DATE.toEpochDay()
 
 internal data class WorkPeriod(val from: LocalDate, val through: LocalDate) {
     init {
@@ -113,14 +119,32 @@ internal fun List<WorkShift>.continuingOn(day: Long) = filter { it.day == day - 
 
 @Dao
 internal interface WorkDao {
-    @Query("SELECT COUNT(*) FROM work_shifts")
+    @Query("SELECT COUNT(*) FROM work_shifts WHERE cancelled = 0")
     fun observeShiftCount(): Flow<Int>
 
     @Query("SELECT COUNT(*) FROM shift_templates")
     fun observeTemplateCount(): Flow<Int>
 
-    @Query("SELECT * FROM work_shifts WHERE day BETWEEN :first AND :last ORDER BY day, startMinute, id")
-    fun observeShifts(first: Long, last: Long): Flow<List<WorkShift>>
+    @Query("SELECT * FROM work_shifts ORDER BY day, startMinute, id")
+    suspend fun allShifts(): List<WorkShift>
+
+    @Query("SELECT * FROM work_cycles ORDER BY startDay")
+    suspend fun allCycles(): List<WorkCycle>
+
+    @Transaction
+    suspend fun schedule() = WorkSchedule(allShifts(), allCycles())
+
+    @Query("SELECT * FROM work_shifts WHERE cycleDay = :day")
+    suspend fun overrideAt(day: Long): WorkShift?
+
+    @Query("SELECT * FROM work_cycles WHERE startDay <= :day ORDER BY startDay DESC LIMIT 1")
+    suspend fun cycleAt(day: Long): WorkCycle?
+
+    @Query("DELETE FROM work_cycles WHERE startDay >= :day")
+    suspend fun clearCyclesFrom(day: Long)
+
+    @Insert
+    suspend fun insertCycle(cycle: WorkCycle)
 
     @Query("SELECT * FROM shift_templates ORDER BY title COLLATE NOCASE, id")
     fun observeTemplates(): Flow<List<ShiftTemplate>>

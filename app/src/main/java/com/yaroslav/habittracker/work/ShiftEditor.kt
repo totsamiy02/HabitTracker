@@ -52,6 +52,12 @@ import java.time.LocalDate
 
 private val dayPreset = ShiftHours(8 * 60, 16 * 60 + 30, 30)
 private val nightPreset = ShiftHours(22 * 60, 6 * 60, 30)
+@Composable
+internal fun builtInShiftTemplates() = listOf(
+    ShiftTemplate(id = -1L, title = stringResource(R.string.work_day_shift), night = false, hours = dayPreset),
+    ShiftTemplate(id = -2L, title = stringResource(R.string.work_night_shift), night = true, hours = nightPreset),
+)
+
 private val rubleInput = Regex("[0-9]{1,7}(?:[.,][0-9]{1,2})?")
 
 internal fun parseHourlyRate(value: String): Long? {
@@ -72,8 +78,7 @@ internal fun ShiftEditorSheet(
 ) {
     val forms = rememberSaveableStateHolder()
     val currentTemplates = (templates as? WorkLoad.Ready)?.value.orEmpty()
-    val day = ShiftTemplate(title = stringResource(R.string.work_day_shift), night = false, hours = dayPreset)
-    val night = ShiftTemplate(title = stringResource(R.string.work_night_shift), night = true, hours = nightPreset)
+    val (day, night) = builtInShiftTemplates()
     val custom = ShiftTemplate(title = "", night = false, hours = ShiftHours(9 * 60, 18 * 60, 0))
     var presetId by rememberSaveable { mutableLongStateOf(-1L) }
     var browsingTemplates by rememberSaveable { mutableStateOf(false) }
@@ -387,8 +392,14 @@ internal fun ShiftCard(
                     Text(stringResource(R.string.work_rate_value, workMoney(rate)),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Text(stringResource(if (shift.actual == null) R.string.work_planned_status else R.string.work_worked_status),
-                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                val status = when {
+                    shift.actual != null -> R.string.work_worked_status
+                    shift.id < 0L -> R.string.work_cycle_generated
+                    shift.cycleDay != null -> R.string.work_cycle_override
+                    else -> R.string.work_planned_status
+                }
+                Text(stringResource(status), style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary)
                 FlowRow(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
@@ -403,7 +414,7 @@ internal fun ShiftCard(
     }
 }
 
-internal enum class WorkMark { Day, Night, Carry }
+internal enum class WorkMark { Day, Night, Carry, Fact }
 
 @Composable
 internal fun ShiftMarker(mark: WorkMark, modifier: Modifier = Modifier) {
@@ -412,6 +423,7 @@ internal fun ShiftMarker(mark: WorkMark, modifier: Modifier = Modifier) {
         WorkMark.Day -> R.string.work_day_short
         WorkMark.Night -> R.string.work_night_short
         WorkMark.Carry -> R.string.work_carry_short
+        WorkMark.Fact -> R.string.work_fact_short
     }
     Surface(
         modifier.size(17.dp),
@@ -420,11 +432,13 @@ internal fun ShiftMarker(mark: WorkMark, modifier: Modifier = Modifier) {
             WorkMark.Day -> colors.primaryContainer
             WorkMark.Night -> colors.primary
             WorkMark.Carry -> colors.surfaceVariant
+            WorkMark.Fact -> colors.tertiaryContainer
         },
         contentColor = when (mark) {
             WorkMark.Day -> colors.onPrimaryContainer
             WorkMark.Night -> colors.onPrimary
             WorkMark.Carry -> colors.onSurfaceVariant
+            WorkMark.Fact -> colors.onTertiaryContainer
         },
     ) {
         androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {

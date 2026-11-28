@@ -24,6 +24,7 @@ import com.yaroslav.habittracker.timer.SessionHabit
 import com.yaroslav.habittracker.work.SHIFT_TITLE_LIMIT
 import com.yaroslav.habittracker.work.ShiftHours
 import com.yaroslav.habittracker.work.ShiftTemplate
+import com.yaroslav.habittracker.work.WorkCycle
 import com.yaroslav.habittracker.work.WorkShift
 import java.io.FilterInputStream
 import java.io.IOException
@@ -34,7 +35,7 @@ import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal const val BACKUP_FORMAT = 5
+internal const val BACKUP_FORMAT = 6
 private const val MAX_BACKUP_BYTES = 8L * 1024 * 1024
 private const val MAX_JSON_DEPTH = 16
 
@@ -145,6 +146,19 @@ internal fun readBackup(input: InputStream): BackupPayload {
     } else emptyList()
     unique(tasks.map(ChecklistTask::id))
 
+    val cycles = if (version >= 6L) root.objects("workCycles").map { cycle ->
+        WorkCycle(
+            startDay = cycle.date("startDate"),
+            onDays = cycle.int("onDays", 2..5),
+            title = cycle.title("title", SHIFT_TITLE_LIMIT),
+            night = cycle.flag("night"),
+            hours = cycle.required("hours").objectValue().shiftHours(),
+            hourlyKopecks = cycle.optionalNumber("hourlyKopecks"),
+        ).also { verify(it.isValid()) }
+    }.sortedBy(WorkCycle::startDay) else emptyList()
+    unique(cycles.map(WorkCycle::startDay))
+    val firstCycle = cycles.firstOrNull()?.startDay
+
     val shifts = if (version >= 5L) root.objects("shifts").map { shift ->
         WorkShift(
             id = shift.id("id"),
@@ -154,9 +168,13 @@ internal fun readBackup(input: InputStream): BackupPayload {
             planned = shift.required("planned").objectValue().shiftHours(),
             hourlyKopecks = shift.optionalNumber("hourlyKopecks"),
             actual = shift.required("actual")?.objectValue()?.shiftHours(),
+            cycleDay = if (version >= 6L) shift.required("cycleDate")?.asDate() else null,
+            cancelled = version >= 6L && shift.flag("cancelled"),
         ).also { verify(it.isValid()) }
     } else emptyList()
     unique(shifts.map(WorkShift::id))
+    val overrides = unique(shifts.mapNotNull(WorkShift::cycleDay))
+    verify(overrides.all { firstCycle != null && it >= firstCycle })
 
     val templates = if (version >= 5L) root.objects("shiftTemplates").map { template ->
         ShiftTemplate(
@@ -171,7 +189,7 @@ internal fun readBackup(input: InputStream): BackupPayload {
 
     return BackupPayload(
         version.toInt(),
-        HabitSnapshot(habits, completions, sessions, links, plans, skips, tasks, shifts, templates),
+        HabitSnapshot(habits, completions, sessions, links, plans, skips, tasks, shifts, templates, cycles),
     )
 }
 

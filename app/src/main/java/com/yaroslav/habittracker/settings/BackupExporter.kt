@@ -94,6 +94,8 @@ internal fun HabitSnapshot.toBackupDocument(): String {
             put("planned", shift.planned.toJson())
             put("actual", shift.actual?.toJson() ?: JSONObject.NULL)
             put("hourlyKopecks", shift.hourlyKopecks ?: JSONObject.NULL)
+            put("cycleDate", shift.cycleDay?.let { LocalDate.ofEpochDay(it).toString() } ?: JSONObject.NULL)
+            put("cancelled", shift.cancelled)
         }
     })
     val templateEntries = JSONArray(templates.map { template ->
@@ -103,6 +105,16 @@ internal fun HabitSnapshot.toBackupDocument(): String {
             put("night", template.night)
             put("hours", template.hours.toJson())
             put("hourlyKopecks", template.hourlyKopecks ?: JSONObject.NULL)
+        }
+    })
+    val cycleEntries = JSONArray(cycles.map { cycle ->
+        JSONObject().apply {
+            put("startDate", LocalDate.ofEpochDay(cycle.startDay).toString())
+            put("onDays", cycle.onDays)
+            put("title", cycle.title)
+            put("night", cycle.night)
+            put("hours", cycle.hours.toJson())
+            put("hourlyKopecks", cycle.hourlyKopecks ?: JSONObject.NULL)
         }
     })
     return JSONObject().apply {
@@ -119,6 +131,7 @@ internal fun HabitSnapshot.toBackupDocument(): String {
         put("tasks", taskEntries)
         put("shifts", shiftEntries)
         put("shiftTemplates", templateEntries)
+        put("workCycles", cycleEntries)
     }.toString(2)
 }
 

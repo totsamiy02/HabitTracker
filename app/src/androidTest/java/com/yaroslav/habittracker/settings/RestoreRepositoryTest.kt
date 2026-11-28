@@ -18,6 +18,8 @@ import com.yaroslav.habittracker.timer.TimerMoment
 import com.yaroslav.habittracker.timer.TimerRepository
 import com.yaroslav.habittracker.work.ShiftHours
 import com.yaroslav.habittracker.work.ShiftTemplate
+import com.yaroslav.habittracker.work.WorkCycle
+import com.yaroslav.habittracker.work.WorkRepository
 import java.time.LocalDate
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -121,6 +123,75 @@ class RestoreRepositoryTest {
         } catch (_: SQLiteConstraintException) {
             assertEquals(snapshot, database.habits().snapshot())
         }
+    }
+
+    @Test
+    fun cycleRoundTripRestoresRulesOverridesSkipsAndConfirmedHours() = withDatabase { database ->
+        val repository = RestoreRepository(database)
+        val work = WorkRepository(database)
+        repository.replace(snapshot, repository.counts())
+
+        val first = WorkCycle(day, 2, template.title, true, template.hours, template.hourlyKopecks)
+        work.save(first, emptyList())
+        work.save(first, emptyList())
+        assertEquals(listOf(first), database.work().allCycles())
+
+        val edited = requireNotNull(first.shiftOn(day + 1)).copy(
+            day = day + 2, planned = ShiftHours(1_200, 360, 15),
+        )
+        val confirmed = requireNotNull(first.shiftOn(day + 4)).copy(actual = ShiftHours(1_310, 350, 20))
+        work.save(edited)
+        work.save(edited)
+        work.save(confirmed)
+        work.delete(requireNotNull(first.shiftOn(day + 5)))
+        val revision = first.copy(startDay = day + 3, onDays = 5, title = "Дневная смена",
+            night = false, hours = ShiftHours(480, 990, 30))
+        work.save(revision, listOf(first))
+        work.save(revision, listOf(first))
+
+        val exported = database.habits().snapshot()
+        assertEquals(3, exported.counts().shifts)
+        assertEquals(2, exported.counts().cycles)
+        assertEquals(1, exported.counts().shiftSkips)
+        val document = exported.toBackupDocument()
+        val decoded = readBackup(document.byteInputStream())
+        assertEquals(exported, decoded.snapshot)
+
+        val duplicate = JSONObject(document)
+        val entries = duplicate.getJSONArray("shifts")
+        val exception = entries.getJSONObject(1)
+        entries.put(JSONObject(exception.toString()).put("id", 999))
+        assertThrows(InvalidBackup::class.java) {
+            readBackup(duplicate.toString().byteInputStream())
+        }
+        assertEquals(exported, database.habits().snapshot())
+
+        repository.replace(snapshot, repository.counts())
+        assertEquals(RestoreResult.Applied, repository.replace(decoded.snapshot, repository.counts()))
+        assertEquals(exported, database.habits().snapshot())
+        val restored = database.work().schedule().shifts(day, day + 6)
+        assertEquals(listOf(day, day + 2, day + 3, day + 4, day + 6), restored.map { it.day })
+        assertEquals(edited.planned, restored.single { it.day == day + 2 }.planned)
+        assertEquals(confirmed.actual, restored.single { it.day == day + 4 }.actual)
+        assertEquals(revision.title, restored.single { it.day == day + 3 }.title)
+    }
+
+    @Test
+    fun versionFiveCopiesPreserveManualShiftsAndTemplates() = withDatabase { database ->
+        val legacy = JSONObject(snapshot.toBackupDocument()).apply {
+            put("formatVersion", 5)
+            remove("workCycles")
+            getJSONArray("shifts").getJSONObject(0).apply {
+                remove("cycleDate")
+                remove("cancelled")
+            }
+        }
+        val decoded = readBackup(legacy.toString().byteInputStream())
+        assertEquals(5, decoded.version)
+        assertEquals(snapshot, decoded.snapshot)
+        val repository = RestoreRepository(database)
+        assertEquals(RestoreResult.Applied, repository.replace(decoded.snapshot, repository.counts()))
+        assertEquals(snapshot, database.habits().snapshot())
     }
 
     private fun withDatabase(block: suspend (HabitDatabase) -> Unit) = runBlocking {

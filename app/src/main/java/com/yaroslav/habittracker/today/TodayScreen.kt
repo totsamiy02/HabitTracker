@@ -1,6 +1,7 @@
 package com.yaroslav.habittracker.today
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -62,12 +64,19 @@ import com.yaroslav.habittracker.timer.suggestedPlanSeconds
 import com.yaroslav.habittracker.ui.AppIcon
 import com.yaroslav.habittracker.ui.Panel
 import com.yaroslav.habittracker.ui.ScreenContent
+import com.yaroslav.habittracker.work.UpcomingWork
+import com.yaroslav.habittracker.work.WorkLoad
+import com.yaroslav.habittracker.work.WorkMark
+import com.yaroslav.habittracker.work.WorkViewModel
+import com.yaroslav.habittracker.work.ShiftMarker
+import com.yaroslav.habittracker.work.shiftTimeLabel
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 private val todayFormat = DateTimeFormatter.ofPattern("EEEE, d MMMM", russianLocale)
+private val shiftDateFormat = DateTimeFormatter.ofPattern("d MMMM", russianLocale)
 private val monthShort = DateTimeFormatter.ofPattern("LLL", russianLocale)
 
 @Composable
@@ -75,6 +84,7 @@ internal fun TodayScreen(
     state: HabitsState.Loaded,
     habits: HabitsViewModel,
     calendar: CalendarViewModel,
+    work: WorkViewModel,
     tasks: TaskViewModel,
     timer: TimerViewModel,
     active: ActiveTimer?,
@@ -84,6 +94,7 @@ internal fun TodayScreen(
     val date = state.date
     val day = date.toEpochDay()
     val taskState by tasks.tasks.collectAsStateWithLifecycle()
+    val upcoming by work.upcoming.collectAsStateWithLifecycle(WorkLoad.Loading)
     var plansAttempt by remember(date) { mutableIntStateOf(0) }
     val planState by key(date) {
         val plans = remember(calendar, date, plansAttempt) { calendar.observePlanProgress(date) }
@@ -117,6 +128,13 @@ internal fun TodayScreen(
             SavedSessionBanner(saved, state.habits)
         }
         timer.notice?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
+        (upcoming as? WorkLoad.Ready)?.value?.let { entry ->
+            TodayShiftCard(entry) {
+                work.todayTarget = entry.openDay
+                calendar.select(entry.openDay)
+                habits.selectTab(Tab.Calendar)
+            }
+        }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SectionHeading(R.string.calendar_plans)
@@ -394,6 +412,45 @@ private fun TodaySectionError(message: Int, retry: () -> Unit) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
             Text(stringResource(message), color = MaterialTheme.colorScheme.error)
             TextButton(onClick = retry) { Text(stringResource(R.string.retry)) }
+        }
+    }
+}
+
+@Composable
+private fun TodayShiftCard(entry: UpcomingWork, open: () -> Unit) {
+    val shift = entry.shift
+    val date = LocalDate.ofEpochDay(shift.day)
+    val hours = shift.hours
+    val time = if (hours.crossesMidnight) {
+        stringResource(R.string.work_today_overnight,
+            shiftDateFormat.format(date), planClockLabel(hours.startMinute),
+            shiftDateFormat.format(date.plusDays(1)), planClockLabel(hours.endMinute))
+    } else {
+        stringResource(R.string.work_today_same_day, todayFormat.format(date), shiftTimeLabel(hours))
+    }
+    val action = stringResource(R.string.work_today_open)
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = action, onClick = open)
+                .padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ShiftMarker(if (shift.night) WorkMark.Night else WorkMark.Day)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    stringResource(if (entry.ongoing) R.string.work_today_running else R.string.work_today_next),
+                    style = MaterialTheme.typography.labelMedium,
+                )
+                Text(shift.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(time, style = MaterialTheme.typography.bodySmall)
+            }
+            AppIcon(R.drawable.ic_next)
         }
     }
 }

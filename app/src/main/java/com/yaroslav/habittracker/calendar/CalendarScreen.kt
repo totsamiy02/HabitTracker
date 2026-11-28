@@ -27,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -60,6 +61,7 @@ import com.yaroslav.habittracker.ui.Panel
 import com.yaroslav.habittracker.ui.ScreenContent
 import com.yaroslav.habittracker.work.ReportMode
 import com.yaroslav.habittracker.work.ShiftCard
+import com.yaroslav.habittracker.work.WorkCycleSheet
 import com.yaroslav.habittracker.work.ShiftEditorSheet
 import com.yaroslav.habittracker.work.ShiftMarker
 import com.yaroslav.habittracker.work.WORK_FIRST_DATE
@@ -93,7 +95,7 @@ internal fun calendarDateLabel(date: LocalDate): String = dayFormat.format(date)
 internal fun planClockLabel(minuteOfDay: Int): String =
     LocalTime.of(minuteOfDay / 60, minuteOfDay % 60).format(clockFormat)
 
-private enum class CalendarFilter(val label: Int) {
+internal enum class CalendarFilter(val label: Int) {
     All(R.string.work_all), Shifts(R.string.work_shifts), Plans(R.string.work_personal_plans),
 }
 
@@ -129,6 +131,10 @@ internal fun CalendarScreen(
     val templates by work.templates.collectAsStateWithLifecycle()
     var filter by rememberSaveable { mutableStateOf(CalendarFilter.All) }
     var shiftEditorId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var addShift by rememberSaveable { mutableStateOf(false) }
+    var cycleScopeId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var cycleStart by rememberSaveable { mutableStateOf<Long?>(null) }
+    val workSchedule by work.schedule.collectAsStateWithLifecycle()
     var confirmWorked by rememberSaveable { mutableStateOf(false) }
     var reportOpen by rememberSaveable { mutableStateOf(false) }
     val choice = work.reportChoice
@@ -140,11 +146,26 @@ internal fun CalendarScreen(
     }
     val dayActions = remember { BringIntoViewRequester() }
     val scrollScope = rememberCoroutineScope()
+    val jump = work.todayTarget
+    LaunchedEffect(jump, state.date, visibleShifts is WorkLoad.Ready) {
+        if (jump == state.date && visibleShifts is WorkLoad.Ready) {
+            filter = CalendarFilter.Shifts
+            dayActions.bringIntoView()
+            work.todayTarget = null
+        }
+    }
 
     fun editShift(id: Long, worked: Boolean = false) {
         work.beginEdit()
         shiftEditorId = id
         confirmWorked = worked
+    }
+
+    fun openCycle(day: Long) {
+        work.beginEdit()
+        addShift = false
+        cycleScopeId = null
+        cycleStart = day
     }
 
     ScreenContent(horizontalPadding = 5.dp) {
@@ -183,7 +204,7 @@ internal fun CalendarScreen(
                 Modifier.bringIntoViewRequester(dayActions),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Button({ editShift(0L) }, Modifier.weight(1f)) {
+                Button({ addShift = true }, Modifier.weight(1f)) {
                     Text(stringResource(R.string.work_add_shift), textAlign = TextAlign.Center)
                 }
                 OutlinedButton({ openSheet() }, Modifier.weight(1.18f), enabled = agenda != null) {
@@ -214,7 +235,10 @@ internal fun CalendarScreen(
                                 shift,
                                 continuation = shift.day != day,
                                 goTo = { model.select(LocalDate.ofEpochDay(shift.day)) },
-                                edit = { editShift(shift.id) },
+                                edit = {
+                                    if (shift.cycleDay == null) editShift(shift.id)
+                                    else cycleScopeId = shift.id
+                                },
                                 worked = { editShift(shift.id, worked = true) },
                             )
                         }
@@ -262,6 +286,67 @@ internal fun CalendarScreen(
             close = { reportOpen = false },
         )
     }
+    if (addShift) {
+        AlertDialog(
+            onDismissRequest = { addShift = false },
+            title = { Text(stringResource(R.string.work_add_shift)) },
+            text = {
+                Column {
+                    TextButton({ addShift = false; editShift(0L) }) {
+                        Text(stringResource(R.string.work_one_shift))
+                    }
+                    TextButton({ openCycle(state.date.toEpochDay()) }) {
+                        Text(stringResource(R.string.work_cycle))
+                    }
+                }
+            },
+            confirmButton = { TextButton({ addShift = false }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+
+    val scopedShift = shifts.firstOrNull { it.id == cycleScopeId }
+    if (scopedShift != null) {
+        AlertDialog(
+            onDismissRequest = { cycleScopeId = null },
+            title = { Text(stringResource(R.string.work_cycle_scope)) },
+            text = {
+                Column {
+                    TextButton({
+                        cycleScopeId = null
+                        editShift(scopedShift.id)
+                    }) { Text(stringResource(R.string.work_cycle_single)) }
+                    TextButton({ openCycle(scopedShift.day) }) {
+                        Text(stringResource(R.string.work_cycle_following))
+                    }
+                }
+            },
+            confirmButton = { TextButton({ cycleScopeId = null }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+
+    cycleStart?.let { start ->
+        when (val loaded = workSchedule) {
+            is WorkLoad.Ready -> WorkCycleSheet(
+                model = work, initialDay = start, schedule = loaded.value, templates = templates,
+                dismiss = { cycleStart = null },
+                saved = {
+                    cycleStart = null
+                    filter = CalendarFilter.Shifts
+                    model.select(it)
+                },
+            )
+            WorkLoad.Loading, WorkLoad.Failed -> AlertDialog(
+                onDismissRequest = { cycleStart = null },
+                title = { Text(stringResource(R.string.work_cycle)) },
+                text = {
+                    if (loaded == WorkLoad.Loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    else WorkError(work::retry)
+                },
+                confirmButton = { TextButton({ cycleStart = null }) { Text(stringResource(R.string.cancel)) } },
+            )
+        }
+    }
+
     shiftEditorId?.let { id ->
         val existing = shifts.find { it.id == id }
         if (id == 0L || existing != null) {
@@ -497,12 +582,12 @@ private fun CalendarChip(label: String, actual: Boolean = false) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MonthPanel(
+internal fun MonthPanel(
     selected: LocalDate,
     entryDates: Set<Long>,
     shifts: List<WorkShift>,
     filter: CalendarFilter,
-    changeFilter: (CalendarFilter) -> Unit,
+    changeFilter: ((CalendarFilter) -> Unit)? = null,
     select: (LocalDate) -> Unit,
     moveMonth: (Long) -> Unit,
 ) {
@@ -515,6 +600,7 @@ private fun MonthPanel(
         buildMap<Long, MutableSet<WorkMark>> {
             for (shift in shifts) {
                 getOrPut(shift.day) { linkedSetOf() }.add(if (shift.night) WorkMark.Night else WorkMark.Day)
+                if (shift.actual != null) getOrPut(shift.day) { linkedSetOf() }.add(WorkMark.Fact)
                 if (shift.hours.crossesMidnight) getOrPut(shift.day + 1) { linkedSetOf() }.add(WorkMark.Carry)
             }
         }
@@ -537,13 +623,15 @@ private fun MonthPanel(
                     AppIcon(R.drawable.ic_next, description = stringResource(R.string.calendar_next_month))
                 }
             }
-            FlowRow(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (item in CalendarFilter.entries) {
-                    FilterChip(
-                        selected = filter == item,
-                        onClick = { changeFilter(item) },
-                        label = { Text(stringResource(item.label)) },
-                    )
+            if (changeFilter != null) {
+                FlowRow(Modifier.padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (item in CalendarFilter.entries) {
+                        FilterChip(
+                            selected = filter == item,
+                            onClick = { changeFilter(item) },
+                            label = { Text(stringResource(item.label)) },
+                        )
+                    }
                 }
             }
             Row(Modifier.fillMaxWidth()) {
@@ -637,6 +725,7 @@ private fun WorkLegend(filter: CalendarFilter) {
                         WorkMark.Day -> R.string.work_day_shift
                         WorkMark.Night -> R.string.work_night_shift
                         WorkMark.Carry -> R.string.work_continues
+                        WorkMark.Fact -> R.string.work_worked_status
                     }), style = MaterialTheme.typography.labelSmall)
                 }
             }
@@ -654,4 +743,5 @@ private fun markDescription(mark: WorkMark) = when (mark) {
     WorkMark.Day -> R.string.work_calendar_day_shift
     WorkMark.Night -> R.string.work_calendar_night_shift
     WorkMark.Carry -> R.string.work_continues
+    WorkMark.Fact -> R.string.work_worked_status
 }
