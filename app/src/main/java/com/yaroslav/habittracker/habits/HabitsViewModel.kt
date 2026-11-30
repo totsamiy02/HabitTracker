@@ -39,6 +39,8 @@ internal sealed interface Screen {
     data object Export : Screen
     data object Restore : Screen
     data object Week : Screen
+    data object FocusHistory : Screen
+    data class FocusEntry(val id: String) : Screen
 }
 
 internal sealed interface HabitsState {

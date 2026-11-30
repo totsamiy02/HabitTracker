@@ -227,6 +227,30 @@ class RestoreRepositoryTest {
         assertEquals(enriched, database.habits().snapshot())
     }
 
+    @Test
+    fun focusNotesAndPomodoroRoundsSurviveRestoreAndLegacyCopiesLoad() = withDatabase { database ->
+        val repository = RestoreRepository(database)
+        val enriched = snapshot.copy(sessions = snapshot.sessions.map { it.copy(note = "Строка 1\nСтрока 2", pomodoroRounds = 2) })
+        val document = enriched.toBackupDocument()
+        val decoded = readBackup(document.byteInputStream())
+        assertEquals(8, decoded.version)
+        assertEquals(RestoreResult.Applied, repository.replace(decoded.snapshot, repository.counts()))
+        assertEquals(enriched, database.habits().snapshot())
+
+        val legacy = JSONObject(document).apply {
+            put("formatVersion", 7)
+            getJSONArray("sessions").getJSONObject(0).apply {
+                remove("note")
+                remove("pomodoroRounds")
+            }
+        }
+        assertEquals(snapshot, readBackup(legacy.toString().byteInputStream()).snapshot)
+        val invalid = JSONObject(document)
+        invalid.getJSONArray("sessions").getJSONObject(0).put("pomodoroRounds", 99)
+        assertThrows(InvalidBackup::class.java) { readBackup(invalid.toString().byteInputStream()) }
+        assertEquals(enriched, database.habits().snapshot())
+    }
+
     private fun withDatabase(block: suspend (HabitDatabase) -> Unit) = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = Room.inMemoryDatabaseBuilder(context, HabitDatabase::class.java).build()

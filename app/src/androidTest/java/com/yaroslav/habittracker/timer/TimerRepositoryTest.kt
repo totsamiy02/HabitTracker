@@ -5,17 +5,73 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.yaroslav.habittracker.habits.Habit
 import com.yaroslav.habittracker.habits.HabitDatabase
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class TimerRepositoryTest {
+    @Test
+    fun pomodoroWaitsBetweenStagesAndOnlySavesWorkOnce() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, HabitDatabase::class.java).build()
+        try {
+            val day = LocalDate.of(2026, 12, 3)
+            val start = day.atTime(23, 57, 30).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+            var now = TimerMoment(start, 10_000, 1)
+            val repository = TimerRepository(database) { now }
+            val id = repository.start(null, emptySet(), pomodoro = PomodoroSettings(1, 1, 1, 2)).id
+            fun advanceClock(milliseconds: Long) {
+                now = now.copy(wallMillis = now.wallMillis + milliseconds, elapsedMillis = now.elapsedMillis + milliseconds)
+            }
+
+            advanceClock(60_000)
+            val expirations = List(2) { async { repository.expire(id) } }.awaitAll()
+            val first = expirations.filterIsInstance<TimerExpiration.Ready>().single().timer
+            assertEquals(60_000L, first.workAt(now))
+            assertEquals(1, first.pomodoro?.completedRounds)
+            assertTrue(first.pomodoro?.ready == true)
+            advanceClock(10_000)
+            repository.togglePause(id, pause = false)
+            assertEquals(first, database.timer().active())
+            assertNull(database.timer().session(id))
+
+            val restarted = TimerRepository(database) { now }
+            val rest = checkNotNull(restarted.advance(id))
+            assertEquals(PomodoroPhase.ShortBreak, rest.pomodoro?.phase)
+            assertNull(restarted.advance(id))
+            advanceClock(80_000)
+            val ready = checkNotNull(restarted.expire(id) as? TimerExpiration.Ready)
+            assertEquals(60_000L, ready.timer.workAt(now))
+            assertEquals(PomodoroPhase.Work, restarted.advance(id)?.pomodoro?.phase)
+            advanceClock(60_000)
+            assertTrue(restarted.expire(id) is TimerExpiration.Ready)
+            val lastWorkEnd = now.wallMillis
+            assertEquals(PomodoroPhase.LongBreak, restarted.advance(id)?.pomodoro?.phase)
+            advanceClock(60_000)
+            assertTrue(restarted.expire(id) is TimerExpiration.Ready)
+
+            val saved = checkNotNull(restarted.finish(id, expiredOnly = false))
+            assertEquals(120_000L, saved.durationMillis)
+            assertEquals(2, saved.pomodoroRounds)
+            assertEquals(lastWorkEnd, saved.endedAtMillis)
+            assertEquals(day.plusDays(1).toEpochDay(), saved.day)
+            assertNull(restarted.finish(id, expiredOnly = false))
+            assertEquals("Финиш", restarted.saveNote(id, "  Финиш  ").note)
+            assertEquals(1, database.habits().snapshot().sessions.size)
+        } finally {
+            database.close()
+        }
+    }
+
     @Test
     fun pausedTimerSavesExactlyOneSessionLinkedToBothHabits() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

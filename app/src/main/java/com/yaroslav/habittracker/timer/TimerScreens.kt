@@ -99,6 +99,7 @@ internal fun ActiveTimerBar(
     val now = timerReading(model, timer)
     val duration = timer.remainingAt(now) ?: timer.elapsedAt(now)
     val names = habits.filter { it.habit.id in timer.habitIds }.joinToString(", ") { it.habit.name }
+    val pomodoro = timer.pomodoro
     Panel(modifier.fillMaxWidth(), onClick = open) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
@@ -108,15 +109,19 @@ internal fun ActiveTimerBar(
             AppIcon(R.drawable.ic_timer_status)
             Column(Modifier.weight(1f)) {
                 Text(
-                    if (!timer.running) stringResource(R.string.timer_paused)
-                    else names.ifBlank { stringResource(R.string.timer) },
+                    when {
+                        pomodoro?.ready == true -> stringResource(R.string.pomodoro_phase_ready)
+                        !timer.running -> stringResource(R.string.timer_paused)
+                        pomodoro != null -> stringResource(pomodoro.phase.label)
+                        else -> names.ifBlank { stringResource(R.string.timer) }
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     maxLines = 1,
                 )
                 Text(clockText(duration, timer.limitMillis != null), fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold)
             }
-            FilledTonalIconButton(onClick = { model.toggle(timer) }, enabled = !model.busy) {
+            if (pomodoro?.ready != true) FilledTonalIconButton(onClick = { model.toggle(timer) }, enabled = !model.busy) {
                 AppIcon(
                     if (timer.running) R.drawable.ic_timer_pause else R.drawable.ic_timer_play,
                     description = stringResource(if (timer.running) R.string.timer_pause else R.string.timer_resume),
@@ -136,6 +141,7 @@ internal fun TimerScreen(
     activePlan: DayPlan?,
     returnToCalendar: Boolean,
     startTimer: (TimerStartRequest) -> Unit,
+    openHistory: () -> Unit,
     onSaved: (FocusSession) -> Unit,
 ) {
     val saved = model.saved
@@ -145,7 +151,7 @@ internal fun TimerScreen(
                 ?: initialPlan?.takeIf { it.id == active.planId }
             RunningTimerScreen(model, active, habits, plan)
         }
-        saved != null -> SavedTimerScreen(saved, habits, returnToCalendar && saved.planId != null) {
+        saved != null -> SavedTimerScreen(model, saved, habits, returnToCalendar && saved.planId != null, openHistory) {
             onSaved(saved)
         }
         else -> {
@@ -153,7 +159,7 @@ internal fun TimerScreen(
                 val habit = progress.habit
                 !habit.archived && (habit.targetMinutes != null || habit.id == initialPlan?.habitId)
             }
-            TimerSetupScreen(model, targets, initialHabit, initialPlan, startTimer)
+            TimerSetupScreen(model, targets, initialHabit, initialPlan, startTimer, openHistory)
         }
     }
 }
@@ -166,10 +172,18 @@ private fun TimerSetupScreen(
     initialHabit: Long?,
     plan: DayPlan?,
     startTimer: (TimerStartRequest) -> Unit,
+    openHistory: () -> Unit,
 ) {
     val plannedHabit = habits.firstOrNull { it.habit.id == plan?.habitId }
     val suggestedSeconds = suggestedPlanSeconds(plan, plannedHabit)
-    var countdown by rememberSaveable { mutableStateOf(true) }
+    var mode by rememberSaveable { mutableStateOf(TimerMode.Countdown) }
+    val countdown = mode == TimerMode.Countdown
+    var work by rememberSaveable { mutableStateOf("25") }
+    var short by rememberSaveable { mutableStateOf("5") }
+    var long by rememberSaveable { mutableStateOf("15") }
+    var rounds by rememberSaveable { mutableStateOf("4") }
+    val pomodoro = PomodoroSettings(work.toIntOrNull() ?: 0, short.toIntOrNull() ?: 0,
+        long.toIntOrNull() ?: 0, rounds.toIntOrNull() ?: 0)
     var minutes by rememberSaveable(plan?.id) { mutableStateOf((suggestedSeconds / 60).toString()) }
     var seconds by rememberSaveable(plan?.id) {
         mutableStateOf((suggestedSeconds % 60).toString().padStart(2, '0'))
@@ -186,8 +200,9 @@ private fun TimerSetupScreen(
     ScreenContent(Modifier.imePadding()) {
         plan?.let { TimerPlanCaption(it) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(countdown, { countdown = true }, { Text(stringResource(R.string.timer_countdown)) })
-            FilterChip(!countdown, { countdown = false }, { Text(stringResource(R.string.timer_stopwatch)) })
+            for (option in TimerMode.entries) {
+                FilterChip(mode == option, { mode = option }, { Text(stringResource(option.label)) })
+            }
         }
         if (countdown) {
             Text(stringResource(R.string.timer_duration), style = MaterialTheme.typography.titleLarge,
@@ -207,6 +222,26 @@ private fun TimerSetupScreen(
                     FilterChip(minutes.toIntOrNull() == preset && seconds.toIntOrNull() == 0,
                         { minutes = preset.toString(); seconds = "00" },
                         { Text(stringResource(R.string.timer_preset, preset)) })
+                }
+            }
+        }
+        if (mode == TimerMode.Pomodoro) {
+            Panel(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.pomodoro_options), fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PomodoroField(work, { work = it }, R.string.pomodoro_work_minutes, Modifier.weight(1f))
+                        PomodoroField(short, { short = it }, R.string.pomodoro_short_minutes, Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PomodoroField(long, { long = it }, R.string.pomodoro_long_minutes, Modifier.weight(1f))
+                        PomodoroField(rounds, { rounds = it }, R.string.pomodoro_rounds, Modifier.weight(1f))
+                    }
+                    Text(stringResource(R.string.pomodoro_manual), style = MaterialTheme.typography.bodySmall)
+                    if (!pomodoro.isValid()) {
+                        Text(stringResource(R.string.pomodoro_limits), color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
         }
@@ -235,13 +270,21 @@ private fun TimerSetupScreen(
 
         Button(
             onClick = {
-                startTimer(TimerStartRequest(if (countdown) duration else null, selected.toSet(), plan?.id))
+                startTimer(TimerStartRequest(
+                    if (countdown) duration else null, selected.toSet(), plan?.id,
+                    pomodoro.takeIf { mode == TimerMode.Pomodoro },
+                ))
             },
             modifier = Modifier.fillMaxWidth(),
-            enabled = !model.busy && (!countdown || validDuration),
+            enabled = !model.busy && when (mode) {
+                TimerMode.Countdown -> validDuration
+                TimerMode.Stopwatch -> true
+                TimerMode.Pomodoro -> pomodoro.isValid()
+            },
         ) {
-            Text(stringResource(R.string.timer_start))
+            Text(stringResource(if (mode == TimerMode.Pomodoro) R.string.pomodoro_start else R.string.timer_start))
         }
+        OutlinedButton(openHistory, Modifier.fillMaxWidth()) { Text(stringResource(R.string.focus_history)) }
         model.notice?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
     }
 
@@ -259,22 +302,39 @@ private fun RunningTimerScreen(
     val limit = timer.limitMillis
     val elapsed = timer.elapsedAt(now)
     val remaining = timer.remainingAt(now)
-    val requestFinish = rememberTimerFinish(model, timer, elapsed)
+    val progress = timer.pomodoro
+    val work = timer.workAt(now)
+    val requestFinish = rememberTimerFinish(model, timer, work)
+    LaunchedEffect(timer, remaining == 0L) {
+        if (timer.running && remaining == 0L) model.reconcile()
+    }
     val fraction = if (limit != null) (requireNotNull(remaining).toDouble() / limit).toFloat()
         else (elapsed % 60_000L / 60_000f)
     val note = when {
+        progress?.ready == true -> stringResource(R.string.pomodoro_phase_ready)
         !timer.running -> stringResource(R.string.timer_paused)
+        progress != null -> stringResource(progress.phase.label)
         limit != null -> stringResource(R.string.timer_remaining, clockText(limit))
         else -> stringResource(R.string.timer_elapsed)
     }
     ScreenContent {
         plan?.let { TimerPlanCaption(it) }
+        if (progress != null) {
+            val round = if (progress.phase == PomodoroPhase.Work && !progress.ready) progress.completedRounds + 1
+                else progress.completedRounds
+            Text(stringResource(R.string.pomodoro_round, round, progress.rounds),
+                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        }
         TimerDial(
             time = clockText(remaining ?: elapsed, countdown = limit != null),
             note = note,
             fraction = fraction,
             paused = !timer.running,
+            takingBreak = progress != null && progress.phase != PomodoroPhase.Work,
         )
+        if (progress != null) {
+            Text(stringResource(R.string.pomodoro_work_total, clockText(work)), fontWeight = FontWeight.SemiBold)
+        }
 
         val linked = habits.filter { it.habit.id in timer.habitIds }
         if (linked.isNotEmpty()) {
@@ -287,11 +347,28 @@ private fun RunningTimerScreen(
                 }
             }
         }
-        Button({ model.toggle(timer) }, Modifier.fillMaxWidth(), enabled = !model.busy) {
-            Text(stringResource(if (timer.running) R.string.timer_pause else R.string.timer_resume))
+        if (progress?.ready == true) {
+            val next = progress.next()
+            Button(
+                onClick = { if (next == null) model.finish(timer) else model.next(timer) },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !model.busy,
+            ) {
+                Text(stringResource(when (next) {
+                    PomodoroPhase.Work -> R.string.pomodoro_next_work
+                    PomodoroPhase.ShortBreak, PomodoroPhase.LongBreak -> R.string.pomodoro_next_break
+                    null -> R.string.timer_save_session
+                }))
+            }
+        } else {
+            Button({ model.toggle(timer) }, Modifier.fillMaxWidth(), enabled = !model.busy) {
+                Text(stringResource(if (timer.running) R.string.timer_pause else R.string.timer_resume))
+            }
         }
-        OutlinedButton(requestFinish, Modifier.fillMaxWidth(), enabled = !model.busy) {
-            Text(stringResource(R.string.timer_finish))
+        if (progress?.ready != true || progress.next() != null) {
+            OutlinedButton(requestFinish, Modifier.fillMaxWidth(), enabled = !model.busy) {
+                Text(stringResource(R.string.timer_finish))
+            }
         }
         model.notice?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
     }
@@ -319,7 +396,7 @@ internal fun TodayTimerBar(
 ) {
     val now = timerReading(model, timer)
     val elapsed = timer.elapsedAt(now)
-    val finish = rememberTimerFinish(model, timer, elapsed)
+    val finish = rememberTimerFinish(model, timer, timer.workAt(now))
     val remaining = timer.remainingAt(now)
     val limit = timer.limitMillis
     val progress = if (limit != null) (elapsed.toDouble() / limit).toFloat().coerceIn(0f, 1f)
@@ -355,8 +432,12 @@ internal fun TodayTimerBar(
                 }
                 Column {
                     Text(
-                        if (timer.running) plan?.title ?: names.ifBlank { stringResource(R.string.timer) }
-                        else stringResource(R.string.timer_paused),
+                        when {
+                            timer.pomodoro?.ready == true -> stringResource(R.string.pomodoro_phase_ready)
+                            !timer.running -> stringResource(R.string.timer_paused)
+                            timer.pomodoro != null -> stringResource(timer.pomodoro.phase.label)
+                            else -> plan?.title ?: names.ifBlank { stringResource(R.string.timer) }
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -369,7 +450,7 @@ internal fun TodayTimerBar(
                     )
                 }
             }
-            IconButton(onClick = { model.toggle(timer) }, enabled = !model.busy) {
+            if (timer.pomodoro?.ready != true) IconButton(onClick = { model.toggle(timer) }, enabled = !model.busy) {
                 AppIcon(
                     if (timer.running) R.drawable.ic_timer_pause else R.drawable.ic_timer_play,
                     description = stringResource(if (timer.running) R.string.timer_pause else R.string.timer_resume),
@@ -452,7 +533,7 @@ private fun TimerPlanCaption(plan: DayPlan) {
 }
 
 @Composable
-private fun TimerDial(time: String, note: String, fraction: Float, paused: Boolean) {
+private fun TimerDial(time: String, note: String, fraction: Float, paused: Boolean, takingBreak: Boolean = false) {
     val colors = MaterialTheme.colorScheme
     val progress by animateFloatAsState(
         targetValue = fraction.coerceIn(0f, 1f),
@@ -462,6 +543,7 @@ private fun TimerDial(time: String, note: String, fraction: Float, paused: Boole
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Box(Modifier.widthIn(max = 268.dp).fillMaxWidth().aspectRatio(1f), contentAlignment = Alignment.Center) {
             Canvas(Modifier.matchParentSize()) {
+                val accent = if (takingBreak) colors.tertiary else colors.primary
                 val width = 8.dp.toPx()
                 val margin = width / 2 + 6.dp.toPx()
                 val bounds = Size(size.width - margin * 2, size.height - margin * 2)
@@ -470,7 +552,7 @@ private fun TimerDial(time: String, note: String, fraction: Float, paused: Boole
                 drawArc(colors.outlineVariant, -90f, 360f, false, top, bounds, style = Stroke(width))
                 if (progress > 0f) {
                     drawArc(
-                        if (paused) colors.primary.copy(alpha = 0.55f) else colors.primary,
+                        if (paused) accent.copy(alpha = 0.55f) else accent,
                         -90f, progress * 360f, false, top, bounds,
                         style = Stroke(width, cap = StrokeCap.Round),
                     )
@@ -493,9 +575,11 @@ private fun TimerDial(time: String, note: String, fraction: Float, paused: Boole
 
 @Composable
 private fun SavedTimerScreen(
+    model: TimerViewModel,
     session: FocusSession,
     habits: List<HabitProgress>,
     returnToCalendar: Boolean,
+    openHistory: () -> Unit,
     done: () -> Unit,
 ) {
     ScreenContent {
@@ -511,8 +595,32 @@ private fun SavedTimerScreen(
                 }
             }
         }
+        session.pomodoroRounds?.let { Text(stringResource(R.string.pomodoro_round_count, it)) }
+        FocusNoteCard(model, session)
+        model.notice?.let { Text(stringResource(it), color = MaterialTheme.colorScheme.error) }
+        OutlinedButton(openHistory, Modifier.fillMaxWidth()) { Text(stringResource(R.string.focus_history)) }
         Button(done, Modifier.fillMaxWidth()) {
             Text(stringResource(if (returnToCalendar) R.string.calendar_back else R.string.timer_back_to_today))
         }
     }
+}
+
+private enum class TimerMode(val label: Int) {
+    Countdown(R.string.timer_countdown), Stopwatch(R.string.timer_stopwatch), Pomodoro(R.string.pomodoro),
+}
+
+internal val PomodoroPhase.label: Int get() = when (this) {
+    PomodoroPhase.Work -> R.string.pomodoro_work
+    PomodoroPhase.ShortBreak -> R.string.pomodoro_short
+    PomodoroPhase.LongBreak -> R.string.pomodoro_long
+}
+
+@Composable
+private fun PomodoroField(value: String, change: (String) -> Unit, label: Int, modifier: Modifier) {
+    OutlinedTextField(
+        value, { if (it.length <= 3 && it.all(Char::isDigit)) change(it) },
+        modifier = modifier, singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        label = { Text(stringResource(label)) },
+    )
 }

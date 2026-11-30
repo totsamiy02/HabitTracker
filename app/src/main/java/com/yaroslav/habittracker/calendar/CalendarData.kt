@@ -215,7 +215,7 @@ internal class CalendarRepository(private val database: HabitDatabase) {
                 }
             }
 
-    private suspend fun scheduleInRange(first: Long, last: Long): PlanSchedule =
+    internal suspend fun scheduleInRange(first: Long, last: Long): PlanSchedule =
         PlanSchedule(calendar.plansInRange(first, last), calendar.skipsInRange(first, last).toSet())
 
     suspend fun save(

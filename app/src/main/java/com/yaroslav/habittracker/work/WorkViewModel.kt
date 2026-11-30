@@ -1,6 +1,10 @@
 package com.yaroslav.habittracker.work
 
 import android.app.Application
+import android.net.Uri
+import com.yaroslav.habittracker.R
+import kotlinx.coroutines.withContext
+import java.io.IOException
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -35,6 +39,12 @@ internal sealed interface WorkLoad<out T> {
 
 internal class WorkViewModel(application: Application) : AndroidViewModel(application) {
     private val database = (application as HabitTrackerApplication).database
+    private val resolver = application.contentResolver
+    private var csv: List<WorkShift>? = null
+    var csvWriting by mutableStateOf(false)
+        private set
+    var csvNotice by mutableStateOf<Int?>(null)
+        private set
     private val dao = database.work()
     private val repository = WorkRepository(database)
     private val attempt = MutableStateFlow(0)
@@ -66,6 +76,42 @@ internal class WorkViewModel(application: Application) : AndroidViewModel(applic
         private set
     var failed by mutableStateOf(false)
         private set
+
+    fun prepareCsv(shifts: List<WorkShift>) {
+        csvNotice = null
+        csv = shifts
+    }
+
+    fun csvDestination(destination: Uri?) {
+        val shifts = csv
+        csv = null
+        if (destination == null) return
+        if (shifts.isNullOrEmpty() || csvWriting) {
+            csvNotice = R.string.work_csv_failed
+            return
+        }
+        csvWriting = true
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val output = resolver.openOutputStream(destination, "wt") ?: throw IOException()
+                    output.bufferedWriter(Charsets.UTF_8).use { shifts.writeCsv(it) }
+                }
+                csvNotice = R.string.work_csv_saved
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                csvNotice = R.string.work_csv_failed
+            } finally {
+                csvWriting = false
+            }
+        }
+    }
+
+    fun csvPickerFailed() {
+        csv = null
+        csvNotice = R.string.work_csv_failed
+    }
 
     fun retry() { attempt.update { it + 1 } }
 

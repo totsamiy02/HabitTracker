@@ -222,6 +222,43 @@ class CalendarMigrationTest {
         Unit
     }
 
+    @Test
+    fun versionSevenTimerAndSessionSurviveFocusUpgrade() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "focus-migration-${UUID.randomUUID()}.db"
+        try {
+            context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { old ->
+                createSchema(old, readSchema(7), 7)
+                old.execSQL(
+                    "INSERT INTO focus_sessions (id, day, durationMillis, endedAtMillis) VALUES ('legacy', 20000, 33000, 55000)",
+                )
+                old.execSQL(
+                    """
+                    INSERT INTO active_timer (slot, id, selectedHabitIds, startedAtMillis, zoneId,
+                        accumulatedMillis, runningSinceWall, bootCount)
+                    VALUES (1, 'previous-active', '', 55000, 'UTC', 1000, 56000, 1)
+                    """.trimIndent(),
+                )
+            }
+            val database = Room.databaseBuilder(context, HabitDatabase::class.java, name).build()
+            try {
+                val active = checkNotNull(database.timer().active())
+                assertEquals("previous-active", active.id)
+                assertEquals(1_000L, active.accumulatedMillis)
+                assertNull(active.pomodoro)
+                val session = checkNotNull(database.timer().session("legacy"))
+                assertEquals(33_000L, session.durationMillis)
+                assertNull(session.note)
+                assertNull(session.pomodoroRounds)
+            } finally {
+                database.close()
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+        Unit
+    }
+
     private fun readSchema(version: Int): JSONObject {
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
         val schemaPath = "com.yaroslav.habittracker.habits.HabitDatabase/$version.json"

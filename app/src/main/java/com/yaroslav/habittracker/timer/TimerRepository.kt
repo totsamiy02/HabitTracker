@@ -19,6 +19,7 @@ internal class TimerRepository(
     private val timer = database.timer()
     private val habits = database.habits()
     val active = timer.observeActive()
+    val history = timer.observeHistory()
 
     fun now(): TimerMoment = clock()
 
@@ -26,9 +27,11 @@ internal class TimerRepository(
         limitMillis: Long?,
         habitIds: Set<Long>,
         planId: Long? = null,
+        pomodoro: PomodoroSettings? = null,
     ): ActiveTimer = database.withTransaction {
         timer.active()?.let { return@withTransaction it }
         require(limitMillis == null || limitMillis in 1..MAX_SESSION_MINUTES * 60_000L)
+        require(pomodoro == null || pomodoro.isValid())
         val selected = habitIds.filter { id ->
             habits.find(id)?.let { !it.archived && it.targetMinutes != null } == true
         }.toMutableSet()
@@ -40,7 +43,7 @@ internal class TimerRepository(
         val now = now()
         val draft = ActiveTimer(
             id = UUID.randomUUID().toString(),
-            limitMillis = limitMillis,
+            limitMillis = pomodoro?.limit(PomodoroPhase.Work) ?: limitMillis,
             selectedHabitIds = selected.joinToString(","),
             startedAtMillis = now.wallMillis,
             zoneId = ZoneId.systemDefault().id,
@@ -49,6 +52,7 @@ internal class TimerRepository(
             runningSinceWall = now.wallMillis,
             bootCount = now.bootCount,
             planId = planId,
+            pomodoro = pomodoro?.let { PomodoroProgress(it.workMinutes, it.shortMinutes, it.longMinutes, it.rounds) },
         )
         timer.insertActive(draft)
         draft
@@ -56,7 +60,7 @@ internal class TimerRepository(
 
     suspend fun togglePause(id: String, pause: Boolean) = database.withTransaction {
         val draft = timer.active()?.takeIf { it.id == id } ?: return@withTransaction
-        if (draft.running != pause) return@withTransaction
+        if (draft.running != pause || draft.pomodoro?.ready == true) return@withTransaction
         val now = now()
         if (draft.running && draft.remainingAt(now) == 0L) return@withTransaction
         timer.updateActive(draft.copy(
@@ -67,17 +71,68 @@ internal class TimerRepository(
         ))
     }
 
-    suspend fun finish(id: String, expiredOnly: Boolean): FocusSession? = database.withTransaction {
+    suspend fun advance(id: String): ActiveTimer? = database.withTransaction {
+        val draft = timer.active()?.takeIf { it.id == id } ?: return@withTransaction null
+        val progress = draft.pomodoro?.takeIf { it.ready } ?: return@withTransaction null
+        val phase = progress.next() ?: return@withTransaction null
+        val now = now()
+        val updated = draft.copy(
+            limitMillis = progress.settings().limit(phase),
+            accumulatedMillis = 0,
+            runningSinceElapsed = now.elapsedMillis,
+            runningSinceWall = now.wallMillis,
+            bootCount = now.bootCount,
+            pomodoro = progress.copy(phase = phase, ready = false),
+        )
+        timer.updateActive(updated)
+        updated
+    }
+
+    suspend fun expire(id: String): TimerExpiration? = database.withTransaction {
         val draft = timer.active()?.takeIf { it.id == id } ?: return@withTransaction null
         val now = now()
-        val expired = draft.running && draft.remainingAt(now) == 0L
-        if (expiredOnly && !expired) return@withTransaction null
+        if (!draft.running || draft.remainingAt(now) != 0L) return@withTransaction null
+        val end = draft.expiryWallMillis()
+        val progress = draft.pomodoro
+        if (progress == null) return@withTransaction persist(draft, now, end)?.let { TimerExpiration.Saved(it) }
 
-        val elapsed = draft.elapsedAt(now)
-        timer.clearActive(id)
-        if (elapsed <= 0L) return@withTransaction null
+        val complete = progress.phase == PomodoroPhase.Work
+        val updated = draft.copy(
+            accumulatedMillis = draft.elapsedAt(now),
+            runningSinceElapsed = null,
+            pomodoro = progress.copy(
+                completedRounds = progress.completedRounds + if (complete) 1 else 0,
+                workMillis = draft.workAt(now),
+                lastWorkEnd = if (complete) end else progress.lastWorkEnd,
+                ready = true,
+            ),
+        )
+        timer.updateActive(updated)
+        TimerExpiration.Ready(updated)
+    }
 
-        val end = if (expired) draft.expiryWallMillis() else now.wallMillis
+    suspend fun finish(id: String, expiredOnly: Boolean): FocusSession? {
+        if (expiredOnly) return (expire(id) as? TimerExpiration.Saved)?.session
+        return database.withTransaction {
+            val draft = timer.active()?.takeIf { it.id == id } ?: return@withTransaction null
+            val now = now()
+            val expired = draft.running && draft.remainingAt(now) == 0L
+            val progress = draft.pomodoro
+            val end = when {
+                progress != null && (progress.phase != PomodoroPhase.Work || progress.ready || draft.elapsedAt(now) == 0L) ->
+                    progress.lastWorkEnd ?: now.wallMillis
+                expired -> draft.expiryWallMillis()
+                else -> now.wallMillis
+            }
+            persist(draft, now, end)
+        }
+    }
+
+    private suspend fun persist(draft: ActiveTimer, now: TimerMoment, end: Long): FocusSession? {
+        val elapsed = draft.workAt(now)
+        timer.clearActive(draft.id)
+        if (elapsed <= 0L) return null
+        val progress = draft.pomodoro
         val session = FocusSession(
             id = draft.id,
             day = Instant.ofEpochMilli(end).atZone(ZoneId.of(draft.zoneId)).toLocalDate().toEpochDay(),
@@ -85,14 +140,25 @@ internal class TimerRepository(
             startedAtMillis = draft.startedAtMillis,
             endedAtMillis = end,
             planId = draft.planId,
+            pomodoroRounds = progress?.let { state ->
+                state.completedRounds + if (!state.ready && state.phase == PomodoroPhase.Work &&
+                    draft.remainingAt(now) == 0L) 1 else 0
+            },
         )
         val linked = draft.habitIds.filter { habits.find(it) != null }
-        if (timer.insertSession(session) != -1L) {
+        return if (timer.insertSession(session) != -1L) {
             timer.linkHabits(linked.map { SessionHabit(session.id, it) })
             session
         } else {
             null
         }
+    }
+
+    suspend fun saveNote(id: String, value: String): FocusSession = database.withTransaction {
+        val note = value.trim()
+        require(note.length <= FOCUS_NOTE_LIMIT)
+        check(timer.updateNote(id, note.ifEmpty { null }) == 1)
+        requireNotNull(timer.session(id))
     }
 
     suspend fun saveManual(habitId: Long, date: LocalDate, durationMillis: Long, sessionId: String?) =

@@ -85,15 +85,8 @@ data class HabitRecord(
     val sessions: List<FocusSession>,
 ) {
     fun progress(day: Long): HabitProgress {
-        val minutes = sessions.groupingBy { it.day }.fold(0L) { sum, session ->
-            sum + session.durationMillis
-        }
-        val completedDates = marks.mapTo(mutableSetOf()) { it.day }
-        habit.targetMinutes?.let { goal ->
-            for ((date, duration) in minutes) {
-                if (duration >= goal * MILLIS_PER_MINUTE) completedDates.add(date)
-            }
-        }
+        val minutes = durationsByDay()
+        val completedDates = completedDates(minutes)
         val weekStart = LocalDate.ofEpochDay(day).weekStart().toEpochDay()
         return HabitProgress(
             habit = habit,
@@ -105,6 +98,21 @@ data class HabitRecord(
             sessions = sessions.sortedWith(compareByDescending<FocusSession> { it.day }
                 .thenByDescending { it.endedAtMillis }),
         )
+    }
+
+    private fun durationsByDay(): Map<Long, Long> =
+        sessions.groupingBy { it.day }.fold(0L) { sum, session -> sum + session.durationMillis }
+
+    internal fun completedDates(): Set<Long> = completedDates(durationsByDay())
+
+    private fun completedDates(minutes: Map<Long, Long>): Set<Long> {
+        val completedDates = marks.mapTo(mutableSetOf()) { it.day }
+        habit.targetMinutes?.let { goal ->
+            for ((date, duration) in minutes) {
+                if (duration >= goal * MILLIS_PER_MINUTE) completedDates.add(date)
+            }
+        }
+        return completedDates
     }
 }
 
@@ -136,6 +144,10 @@ interface HabitDao {
     @Transaction
     @Query("SELECT * FROM habits ORDER BY id DESC")
     fun observeRecords(): Flow<List<HabitRecord>>
+
+    @Transaction
+    @Query("SELECT * FROM habits ORDER BY id DESC")
+    suspend fun allRecords(): List<HabitRecord>
 
     @Transaction
     @Query("SELECT * FROM habits WHERE id IN (:ids) ORDER BY id DESC")
@@ -238,11 +250,11 @@ interface HabitDao {
         ActiveTimer::class, DayPlan::class, PlanSkip::class, ChecklistTask::class,
         WorkShift::class, ShiftTemplate::class, WorkCycle::class,
     ],
-    version = 7,
+    version = 8,
     autoMigrations = [
         AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3),
         AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6),
-        AutoMigration(from = 6, to = 7),
+        AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8),
     ],
 )
 abstract class HabitDatabase : RoomDatabase() {

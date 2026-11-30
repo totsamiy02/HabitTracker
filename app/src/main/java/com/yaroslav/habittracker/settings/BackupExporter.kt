@@ -55,6 +55,8 @@ internal fun HabitSnapshot.toBackupDocument(): String {
             put("endedAtMillis", session.endedAtMillis)
             put("habitIds", JSONArray(linksBySession[session.id].orEmpty().map { it.habitId }))
             put("planId", session.planId ?: JSONObject.NULL)
+            put("note", session.note ?: JSONObject.NULL)
+            put("pomodoroRounds", session.pomodoroRounds ?: JSONObject.NULL)
         })
     }
 

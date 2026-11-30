@@ -278,6 +278,7 @@ internal fun CalendarScreen(
 
     if (reportOpen) {
         WorkReportSheet(
+            model = work,
             choice = choice,
             period = period,
             state = report,

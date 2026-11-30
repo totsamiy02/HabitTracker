@@ -257,7 +257,7 @@ internal fun TodayScreen(
         }
 
         OutlinedButton({ habits.open(Screen.Week) }, Modifier.fillMaxWidth()) {
-            Text(stringResource(R.string.week_title))
+            Text(stringResource(R.string.stats_title))
         }
     }
 }

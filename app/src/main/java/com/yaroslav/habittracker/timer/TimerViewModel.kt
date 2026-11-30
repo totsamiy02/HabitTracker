@@ -11,6 +11,10 @@ import com.yaroslav.habittracker.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -19,9 +23,26 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+internal sealed interface FocusHistory {
+    data object Loading : FocusHistory
+    data object Error : FocusHistory
+    data class Ready(val sessions: List<FocusSession>) : FocusHistory
+}
+
 internal class TimerViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as HabitTrackerApplication
     private val repository = app.timers
+
+    private val historyAttempt = MutableStateFlow(0)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val history = historyAttempt.flatMapLatest {
+        repository.history.map<List<FocusSession>, FocusHistory> { FocusHistory.Ready(it) }
+            .onStart { emit(FocusHistory.Loading) }
+            .catch { emit(FocusHistory.Error) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FocusHistory.Loading)
+
+    fun retryHistory() = historyAttempt.update { it + 1 }
 
     val active = repository.active.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
@@ -74,10 +95,11 @@ internal class TimerViewModel(application: Application) : AndroidViewModel(appli
         notice = null
     }
 
-    fun start(limitMillis: Long?, habitIds: Set<Long>, planId: Long? = null) = operate {
+    fun start(request: TimerStartRequest) = operate {
         saved = null
         confirmFromNotification = false
-        val timer = repository.start(limitMillis, habitIds, planId)
+        val timer = repository.start(request.limitMillis, request.habitIds, request.planId, request.pomodoro)
+        if (timer.pomodoro != null) TimerRuntime.dismissPhaseNotification(app)
         TimerRuntime.synchronizeAlarm(app, timer, now())
         TimerRuntime.monitor(app)
     }
@@ -89,10 +111,22 @@ internal class TimerViewModel(application: Application) : AndroidViewModel(appli
         TimerRuntime.monitor(app)
     }
 
+    fun next(timer: ActiveTimer) = operate {
+        val updated = repository.advance(timer.id) ?: return@operate
+        TimerRuntime.dismissPhaseNotification(app)
+        TimerRuntime.synchronizeAlarm(app, updated, now())
+        TimerRuntime.monitor(app)
+    }
+
+    fun saveNote(id: String, note: String, finished: () -> Unit) = operate {
+        val updated = repository.saveNote(id, note)
+        if (saved?.id == id) saved = updated
+        finished()
+    }
+
     fun finish(timer: ActiveTimer) = operate {
         val result = TimerRuntime.finish(app, timer.id, expiredOnly = false)
         if (result != null) saved = result
-        TimerRuntime.cancelAlarm(app, timer.id)
     }
 
     fun reconcile() = operate {

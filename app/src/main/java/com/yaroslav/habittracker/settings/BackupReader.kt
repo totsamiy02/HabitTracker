@@ -19,6 +19,8 @@ import com.yaroslav.habittracker.planning.REMINDER_OFFSETS
 import com.yaroslav.habittracker.tasks.ChecklistTask
 import com.yaroslav.habittracker.tasks.TASK_TITLE_LIMIT
 import com.yaroslav.habittracker.timer.FocusSession
+import com.yaroslav.habittracker.timer.FOCUS_NOTE_LIMIT
+import com.yaroslav.habittracker.timer.POMODORO_MAX_ROUNDS
 import com.yaroslav.habittracker.timer.MAX_SESSION_MINUTES
 import com.yaroslav.habittracker.timer.SessionHabit
 import com.yaroslav.habittracker.work.SHIFT_TITLE_LIMIT
@@ -35,7 +37,7 @@ import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal const val BACKUP_FORMAT = 7
+internal const val BACKUP_FORMAT = 8
 private const val MAX_BACKUP_BYTES = 8L * 1024 * 1024
 private const val MAX_JSON_DEPTH = 16
 
@@ -127,6 +129,13 @@ internal fun readBackup(input: InputStream): BackupPayload {
             session.optionalNumber("startedAtMillis"),
             session.number("endedAtMillis"),
             if (version >= 3L) session.optionalId("planId")?.relatedTo(planIds) else null,
+            note = if (version >= 8L) session.required("note")?.let {
+                val note = it as? String ?: throw InvalidBackup()
+                verify(note.length <= FOCUS_NOTE_LIMIT)
+                note
+            } else null,
+            pomodoroRounds = if (version >= 8L) session.required("pomodoroRounds")
+                ?.asNumber()?.checkedInt(0..POMODORO_MAX_ROUNDS) else null,
         )
     } else emptyList()
     unique(sessions.map(FocusSession::id))

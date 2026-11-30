@@ -78,12 +78,24 @@ internal object TimerRuntime {
         id: String,
         expiredOnly: Boolean,
     ): FocusSession? = withContext(NonCancellable) {
-        val saved = app.timers.finish(id, expiredOnly)
-        if (saved != null) {
+        if (!expiredOnly) {
+            val saved = app.timers.finish(id, expiredOnly = false)
             cancelAlarm(app, id)
-            if (expiredOnly) TimerNotifications.finished(app, saved.durationMillis)
+            dismissPhaseNotification(app)
+            return@withContext saved
         }
-        saved
+        when (val expiration = app.timers.expire(id)) {
+            is TimerExpiration.Saved -> {
+                cancelAlarm(app, id)
+                TimerNotifications.finished(app, expiration.session.durationMillis)
+                expiration.session
+            }
+            is TimerExpiration.Ready -> {
+                TimerNotifications.phaseReady(app, expiration.timer)
+                null
+            }
+            null -> null
+        }
     }
 
     fun command(context: Context, action: String, id: String): PendingIntent =
@@ -95,6 +107,10 @@ internal object TimerRuntime {
                 .setData(Uri.Builder().scheme("habittracker").authority("timer").appendPath(id).build()),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+
+    fun dismissPhaseNotification(context: Context) {
+        context.getSystemService(NotificationManager::class.java).cancel(FINISHED_ID)
+    }
 
     fun openTimer(context: Context, confirmFinish: Boolean = false): PendingIntent =
         PendingIntent.getActivity(
@@ -223,7 +239,12 @@ private object TimerNotifications {
         names: List<String>,
     ): Notification {
         val title = context.getString(
-            if (timer?.running == false) R.string.timer_paused else R.string.timer_notification_title,
+            when {
+                timer?.pomodoro?.ready == true -> R.string.pomodoro_phase_ready
+                timer?.pomodoro != null && timer.running -> timer.pomodoro.phase.label
+                timer?.running == false -> R.string.timer_paused
+                else -> R.string.timer_notification_title
+            },
         )
         val builder = Notification.Builder(context, ACTIVE_CHANNEL)
             .setSmallIcon(R.drawable.ic_timer_status)
@@ -264,18 +285,17 @@ private object TimerNotifications {
         val toggle = if (timer.running) ACTION_PAUSE else ACTION_RESUME
         val toggleLabel = if (timer.running) R.string.timer_pause else R.string.timer_resume
         val toggleIcon = if (timer.running) R.drawable.ic_timer_pause else R.drawable.ic_timer_play
-        val actions = listOf(
-            Notification.Action.Builder(
+        val toggleAction = Notification.Action.Builder(
                 android.graphics.drawable.Icon.createWithResource(context, toggleIcon),
                 context.getString(toggleLabel),
                 TimerRuntime.command(context, toggle, timer.id),
-            ).build(),
-            Notification.Action.Builder(
+            ).build()
+        val finishAction = Notification.Action.Builder(
                 android.graphics.drawable.Icon.createWithResource(context, R.drawable.ic_timer_status),
                 context.getString(R.string.timer_finish),
                 TimerRuntime.openTimer(context, confirmFinish = true),
-            ).build(),
-        )
+            ).build()
+        val actions = if (timer.pomodoro?.ready == true) listOf(finishAction) else listOf(toggleAction, finishAction)
         for (action in actions) {
             builder.addAction(action)
             publicBuilder.addAction(action)
@@ -284,12 +304,21 @@ private object TimerNotifications {
         return builder.build()
     }
 
-    fun finished(context: Context, duration: Long) {
+    fun finished(context: Context, duration: Long) =
+        alert(context, R.string.timer_expired, context.getString(R.string.timer_saved_time, clockText(duration)))
+
+    fun phaseReady(context: Context, timer: ActiveTimer) {
+        val progress = requireNotNull(timer.pomodoro)
+        val hint = if (progress.next() == null) R.string.pomodoro_open_finish else R.string.pomodoro_open_next
+        alert(context, R.string.pomodoro_phase_ready, context.getString(hint))
+    }
+
+    private fun alert(context: Context, title: Int, text: String) {
         createChannels(context)
         val notification = Notification.Builder(context, FINISHED_CHANNEL)
             .setSmallIcon(R.drawable.ic_timer_status)
-            .setContentTitle(context.getString(R.string.timer_expired))
-            .setContentText(context.getString(R.string.timer_saved_time, clockText(duration)))
+            .setContentTitle(context.getString(title))
+            .setContentText(text)
             .setContentIntent(TimerRuntime.openTimer(context))
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setAutoCancel(true)

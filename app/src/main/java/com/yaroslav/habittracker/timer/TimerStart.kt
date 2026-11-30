@@ -32,18 +32,25 @@ internal data class TimerStartRequest(
     val limitMillis: Long?,
     val habitIds: Set<Long> = emptySet(),
     val planId: Long? = null,
+    val pomodoro: PomodoroSettings? = null,
 )
 
 private val requestSaver = listSaver<TimerStartRequest?, Any>(
     save = { request ->
         if (request == null) emptyList()
-        else listOf(request.limitMillis ?: 0L, request.habitIds.toLongArray(), request.planId ?: 0L)
+        else listOf(
+            request.limitMillis ?: 0L, request.habitIds.toLongArray(), request.planId ?: 0L,
+            request.pomodoro?.let { intArrayOf(it.workMinutes, it.shortMinutes, it.longMinutes, it.rounds) } ?: intArrayOf(),
+        )
     },
     restore = { parts ->
         TimerStartRequest(
             (parts[0] as Long).takeIf { it > 0 },
             (parts[1] as LongArray).toSet(),
             (parts[2] as Long).takeIf { it > 0 },
+            (parts.getOrNull(3) as? IntArray)?.takeIf { it.size == 4 }?.let {
+                PomodoroSettings(it[0], it[1], it[2], it[3])
+            },
         )
     },
 )
@@ -62,7 +69,7 @@ internal fun rememberTimerStarter(model: TimerViewModel): (TimerStartRequest) ->
     var explaining by rememberSaveable { mutableStateOf(false) }
     var pending by rememberSaveable(stateSaver = requestSaver) { mutableStateOf<TimerStartRequest?>(null) }
 
-    fun start(request: TimerStartRequest) = model.start(request.limitMillis, request.habitIds, request.planId)
+    fun start(request: TimerStartRequest) = model.start(request)
     fun startPending() {
         pending?.let { request ->
             pending = null

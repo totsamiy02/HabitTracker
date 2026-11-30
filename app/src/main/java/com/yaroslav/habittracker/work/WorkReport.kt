@@ -1,6 +1,10 @@
 package com.yaroslav.habittracker.work
 
 import androidx.annotation.StringRes
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.RadioButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -159,6 +163,7 @@ private fun WorkTotalLine(@StringRes title: Int, totals: ShiftTotals, emphasized
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun WorkReportSheet(
+    model: WorkViewModel,
     choice: ReportChoice,
     period: WorkPeriod,
     state: WorkLoad<List<WorkShift>>,
@@ -169,6 +174,14 @@ internal fun WorkReportSheet(
     openDay: (LocalDate) -> Unit,
     close: () -> Unit,
 ) {
+    var exporting by rememberSaveable { mutableStateOf(false) }
+    var actualOnly by rememberSaveable { mutableStateOf(false) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv"), model::csvDestination)
+    val available = (state as? WorkLoad.Ready)?.value.orEmpty()
+        .filter { it.day in period.from.toEpochDay()..period.through.toEpochDay() }
+    val selected = if (actualOnly) available.filter { it.actual != null } else available
+    val filename = "HabitTracker-shifts-${period.from}_${period.through}.csv"
+
     ModalBottomSheet(onDismissRequest = close,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
@@ -202,9 +215,55 @@ internal fun WorkReportSheet(
             when (state) {
                 WorkLoad.Loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
                 WorkLoad.Failed -> WorkError(retry)
-                is WorkLoad.Ready -> WorkReportDetails(state.value, period, choice.mode == ReportMode.Year, openDay)
+                is WorkLoad.Ready -> {
+                    if (available.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = { actualOnly = false; exporting = true },
+                            modifier = Modifier.fillMaxWidth(),
+                            enabled = !model.csvWriting,
+                        ) { Text(stringResource(R.string.work_csv_export)) }
+                    }
+                    if (model.csvWriting) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    model.csvNotice?.let { Text(stringResource(it), style = MaterialTheme.typography.bodySmall) }
+                    WorkReportDetails(state.value, period, choice.mode == ReportMode.Year, openDay)
+                }
             }
         }
+    }
+    if (exporting) {
+        AlertDialog(
+            onDismissRequest = { exporting = false },
+            title = { Text(stringResource(R.string.work_csv_export)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(periodLabel(choice, period), style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.work_card_calculation,
+                        stringResource(R.string.work_shift_count, selected.size),
+                        workDuration(selected.sumOf { it.hours.paidMinutes.toLong() })))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(!actualOnly, { actualOnly = false })
+                        TextButton({ actualOnly = false }) { Text(stringResource(R.string.work_csv_all)) }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(actualOnly, { actualOnly = true })
+                        TextButton({ actualOnly = true }) { Text(stringResource(R.string.work_csv_actual)) }
+                    }
+                    Text(filename, style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = {
+                TextButton({
+                    model.prepareCsv(selected)
+                    exporting = false
+                    try {
+                        picker.launch(filename)
+                    } catch (_: RuntimeException) {
+                        model.csvPickerFailed()
+                    }
+                }, enabled = selected.isNotEmpty()) { Text(stringResource(R.string.work_csv_save)) }
+            },
+            dismissButton = { TextButton({ exporting = false }) { Text(stringResource(R.string.cancel)) } },
+        )
     }
 }
 

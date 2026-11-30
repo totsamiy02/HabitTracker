@@ -64,6 +64,8 @@ import com.yaroslav.habittracker.tasks.TaskViewModel
 import com.yaroslav.habittracker.timer.ActiveTimerBar
 import com.yaroslav.habittracker.timer.OPEN_TIMER
 import com.yaroslav.habittracker.timer.OPEN_TIMER_FINISH
+import com.yaroslav.habittracker.timer.FocusEntryScreen
+import com.yaroslav.habittracker.timer.FocusHistoryScreen
 import com.yaroslav.habittracker.timer.TimerScreen
 import com.yaroslav.habittracker.timer.TimerViewModel
 import com.yaroslav.habittracker.timer.rememberTimerStarter
@@ -199,7 +201,9 @@ private fun HabitTrackerApp(
                 Screen.Updates -> R.string.app_update
                 Screen.Export -> R.string.export_data
                 Screen.Restore -> R.string.restore_title
-                Screen.Week -> R.string.week_title
+                Screen.Week -> R.string.stats_title
+                Screen.FocusHistory -> R.string.focus_history
+                is Screen.FocusEntry -> R.string.focus_entry
             }
             if (title != null) {
                 Column {
@@ -365,6 +369,7 @@ private fun HabitTrackerApp(
                         activePlan = activePlan,
                         returnToCalendar = returnToCalendar,
                         startTimer = startTimer,
+                        openHistory = { habits.open(Screen.FocusHistory) },
                     ) { session ->
                         if (returnToCalendar && session.planId != null) {
                             timer.clearFeedback()
@@ -380,7 +385,23 @@ private fun HabitTrackerApp(
                 Screen.Restore -> RestoreScreen(restore)
                 Screen.Week -> {
                     val report by week.state.collectAsStateWithLifecycle()
-                    WeekScreen(report, week)
+                    WeekScreen(
+                        report, week,
+                        openShift = { day ->
+                            work.todayTarget = day
+                            calendar.select(day)
+                            habits.selectTab(Tab.Calendar)
+                        },
+                        openFocus = { habits.open(Screen.FocusEntry(it)) },
+                    )
+                }
+                Screen.FocusHistory -> {
+                    val history by timer.history.collectAsStateWithLifecycle()
+                    FocusHistoryScreen(history, timer::retryHistory) { habits.open(Screen.FocusEntry(it)) }
+                }
+                is Screen.FocusEntry -> {
+                    val history by timer.history.collectAsStateWithLifecycle()
+                    FocusEntryScreen(history, screen.id, timer)
                 }
                 Screen.Export -> WhenHabitsLoaded(dailyState, habits::retry) { state ->
                     ExportScreen(

@@ -1,6 +1,7 @@
 package com.yaroslav.habittracker.timer
 
 import androidx.room.Dao
+import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -32,6 +33,8 @@ data class FocusSession(
     val startedAtMillis: Long?,
     val endedAtMillis: Long,
     val planId: Long? = null,
+    val note: String? = null,
+    val pomodoroRounds: Int? = null,
 )
 
 @Entity(
@@ -79,6 +82,7 @@ internal data class ActiveTimer(
     val runningSinceWall: Long,
     val bootCount: Int,
     val planId: Long? = null,
+    @Embedded(prefix = "pomodoro_") val pomodoro: PomodoroProgress? = null,
 ) {
     val running: Boolean get() = runningSinceElapsed != null
 
@@ -94,6 +98,11 @@ internal data class ActiveTimer(
         }
         val total = accumulatedMillis + segment
         return limitMillis?.let { total.coerceAtMost(it) } ?: total
+    }
+
+    fun workAt(now: TimerMoment): Long {
+        val state = pomodoro ?: return elapsedAt(now)
+        return state.workMillis + if (state.phase == PomodoroPhase.Work && !state.ready) elapsedAt(now) else 0L
     }
 
     fun remainingAt(now: TimerMoment): Long? = limitMillis?.minus(elapsedAt(now))
@@ -128,6 +137,12 @@ internal interface TimerDao {
 
     @Query("SELECT * FROM focus_sessions WHERE id = :id")
     suspend fun session(id: String): FocusSession?
+
+    @Query("SELECT * FROM focus_sessions ORDER BY day DESC, endedAtMillis DESC, id")
+    fun observeHistory(): Flow<List<FocusSession>>
+
+    @Query("UPDATE focus_sessions SET note = :note WHERE id = :id")
+    suspend fun updateNote(id: String, note: String?): Int
 
     @Update
     suspend fun updateSession(session: FocusSession)
