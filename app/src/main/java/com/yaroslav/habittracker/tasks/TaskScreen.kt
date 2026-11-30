@@ -16,6 +16,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -55,9 +56,10 @@ internal fun TaskScreen(
     model: TaskViewModel,
     state: TaskState,
     activeTimer: (@Composable () -> Unit)?,
+    date: LocalDate,
 ) {
     var filter by rememberSaveable { mutableStateOf(TaskFilter.Active) }
-    var creating by rememberSaveable { mutableStateOf(false) }
+    var editorId by rememberSaveable { mutableStateOf<Long?>(null) }
 
     when (state) {
         TaskState.Loading -> LoadingScreen()
@@ -72,7 +74,7 @@ internal fun TaskScreen(
                 )
                 FilledTonalIconButton(onClick = {
                     model.clearError()
-                    creating = true
+                    editorId = 0L
                 }) {
                     AppIcon(R.drawable.ic_add, description = stringResource(R.string.task_add))
                 }
@@ -83,7 +85,7 @@ internal fun TaskScreen(
                     FilterChip(filter == item, { filter = item }, { Text(stringResource(item.label)) })
                 }
             }
-            if (model.failed && !creating) {
+            if (model.failed && editorId == null) {
                 Text(stringResource(R.string.task_save_error), color = MaterialTheme.colorScheme.error)
             }
 
@@ -94,73 +96,106 @@ internal fun TaskScreen(
                 }
             }
             for (task in shown) {
-                TaskCard(task, !model.busy) { model.toggle(task) }
+                TaskCard(task, !model.busy, date.toEpochDay(), edit = {
+                    model.clearError()
+                    editorId = task.id
+                }) { model.toggle(task) }
             }
         }
     }
 
-    if (creating) {
-        TaskEditor(
-            writing = model.busy,
-            failed = model.failed,
-            dismiss = { creating = false },
-            save = { title, date ->
-                model.add(title, date) {
-                    creating = false
-                    filter = TaskFilter.Active
-                }
-            },
-        )
+    editorId?.let { id ->
+        val task = (state as? TaskState.Ready)?.items?.firstOrNull { it.id == id }
+        if (id == 0L || task != null) {
+            TaskEditor(
+                initial = task,
+                writing = model.busy,
+                failed = model.failed,
+                dismiss = { editorId = null },
+                save = { title, deadline, priority ->
+                    model.save(task?.id, title, deadline, priority) {
+                        editorId = null
+                        if (task == null) filter = TaskFilter.Active
+                    }
+                },
+            )
+        }
     }
 }
 
 @Composable
-internal fun TaskCard(task: ChecklistTask, enabled: Boolean, today: Boolean = false, toggle: () -> Unit) {
+internal fun TaskCard(
+    task: ChecklistTask,
+    enabled: Boolean,
+    day: Long,
+    edit: (() -> Unit)? = null,
+    toggle: () -> Unit,
+) {
+    val deadline = task.deadlineDay
+    val overdue = !task.done && deadline != null && deadline < day
+    val priority = TaskPriority.entries.firstOrNull { it.value == task.priority } ?: TaskPriority.Normal
     Panel(Modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth()
-                .toggleable(value = task.done, enabled = enabled, role = Role.Checkbox, onValueChange = { toggle() })
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Checkbox(task.done, onCheckedChange = null, enabled = enabled)
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    task.title,
-                    fontWeight = FontWeight.SemiBold,
-                    textDecoration = if (task.done) TextDecoration.LineThrough else TextDecoration.None,
-                )
-                if (!today) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.weight(1f)
+                    .toggleable(value = task.done, enabled = enabled, role = Role.Checkbox, onValueChange = { toggle() })
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Checkbox(task.done, onCheckedChange = null, enabled = enabled)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        task.deadlineDay?.let { calendarDateLabel(LocalDate.ofEpochDay(it)) }
-                            ?: stringResource(R.string.task_no_deadline),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        task.title,
+                        fontWeight = FontWeight.SemiBold,
+                        textDecoration = if (task.done) TextDecoration.LineThrough else TextDecoration.None,
                     )
+                    val dateLabel = deadline?.let {
+                        if (it == day) stringResource(R.string.today) else calendarDateLabel(LocalDate.ofEpochDay(it))
+                    } ?: stringResource(R.string.task_no_deadline)
+                    Text(
+                        if (overdue) stringResource(R.string.task_past_deadline, dateLabel) else dateLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (overdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (priority != TaskPriority.Normal) {
+                        Text(
+                            stringResource(if (priority == TaskPriority.High) R.string.task_priority_high_label
+                                else R.string.task_priority_low_label),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (priority == TaskPriority.High) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (task.done && edit == null) {
+                    Text(stringResource(R.string.habit_done), style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            if (today && task.done) {
-                Text(
-                    stringResource(R.string.habit_done),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            if (edit != null) {
+                IconButton(onClick = edit, enabled = enabled) {
+                    AppIcon(R.drawable.ic_next, description = stringResource(R.string.task_edit_named, task.title))
+                }
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun TaskEditor(
+    initial: ChecklistTask?,
     writing: Boolean,
     failed: Boolean,
     dismiss: () -> Unit,
-    save: (String, LocalDate?) -> Unit,
+    save: (String, LocalDate?, TaskPriority) -> Unit,
 ) {
-    var title by rememberSaveable { mutableStateOf("") }
-    var deadline by rememberSaveable { mutableStateOf<Long?>(null) }
+    var title by rememberSaveable(initial?.id) { mutableStateOf(initial?.title.orEmpty()) }
+    var deadline by rememberSaveable(initial?.id) { mutableStateOf(initial?.deadlineDay) }
+    var priority by rememberSaveable(initial?.id) {
+        mutableStateOf(TaskPriority.entries.firstOrNull { it.value == initial?.priority } ?: TaskPriority.Normal)
+    }
     var picking by rememberSaveable { mutableStateOf(false) }
     ModalBottomSheet(
         onDismissRequest = { if (!writing) dismiss() },
@@ -171,7 +206,8 @@ private fun TaskEditor(
                 .padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(9.dp),
         ) {
-            Text(stringResource(R.string.task_new), style = MaterialTheme.typography.headlineSmall)
+            Text(stringResource(if (initial == null) R.string.task_new else R.string.task_edit),
+                style = MaterialTheme.typography.headlineSmall)
             OutlinedTextField(
                 title, { if (it.length <= TASK_TITLE_LIMIT) title = it },
                 modifier = Modifier.fillMaxWidth(),
@@ -190,13 +226,24 @@ private fun TaskEditor(
                     Text(stringResource(R.string.task_no_deadline))
                 }
             }
+            Text(stringResource(R.string.task_priority), style = MaterialTheme.typography.titleSmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (option in TaskPriority.entries) {
+                    FilterChip(
+                        selected = priority == option,
+                        onClick = { priority = option },
+                        enabled = !writing,
+                        label = { Text(stringResource(option.label)) },
+                    )
+                }
+            }
             if (failed) {
                 Text(stringResource(R.string.task_save_error), color = MaterialTheme.colorScheme.error)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(dismiss, Modifier.weight(1f), enabled = !writing) { Text(stringResource(R.string.cancel)) }
                 Button(
-                    onClick = { save(title, deadline?.let(LocalDate::ofEpochDay)) },
+                    onClick = { save(title, deadline?.let(LocalDate::ofEpochDay), priority) },
                     modifier = Modifier.weight(1.5f),
                     enabled = title.isNotBlank() && !writing,
                 ) {

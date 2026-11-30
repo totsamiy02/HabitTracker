@@ -13,6 +13,9 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -21,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,9 +54,12 @@ import com.yaroslav.habittracker.habits.HabitsViewModel
 import com.yaroslav.habittracker.habits.Mosaic
 import com.yaroslav.habittracker.habits.Screen
 import com.yaroslav.habittracker.habits.Tab
+import com.yaroslav.habittracker.habits.WeeklyGoalLabel
 import com.yaroslav.habittracker.habits.mosaicLayout
 import com.yaroslav.habittracker.habits.russianLocale
+import com.yaroslav.habittracker.tasks.ChecklistTask
 import com.yaroslav.habittracker.tasks.TaskCard
+import com.yaroslav.habittracker.tasks.dueTasks
 import com.yaroslav.habittracker.tasks.TaskState
 import com.yaroslav.habittracker.tasks.TaskViewModel
 import com.yaroslav.habittracker.timer.ActiveTimer
@@ -74,6 +81,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.launch
 
 private val todayFormat = DateTimeFormatter.ofPattern("EEEE, d MMMM", russianLocale)
 private val shiftDateFormat = DateTimeFormatter.ofPattern("d MMMM", russianLocale)
@@ -86,6 +94,7 @@ internal fun TodayScreen(
     calendar: CalendarViewModel,
     work: WorkViewModel,
     tasks: TaskViewModel,
+    snackbar: SnackbarHostState,
     timer: TimerViewModel,
     active: ActiveTimer?,
     openTimer: () -> Unit,
@@ -94,6 +103,22 @@ internal fun TodayScreen(
     val date = state.date
     val day = date.toEpochDay()
     val taskState by tasks.tasks.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    val undo = stringResource(R.string.task_undo)
+    val taskCompleted = stringResource(R.string.task_completed_notice)
+    val taskReopened = stringResource(R.string.task_reopened_notice)
+
+    fun toggle(task: ChecklistTask) {
+        tasks.toggle(task) {
+            scope.launch {
+                snackbar.currentSnackbarData?.dismiss()
+                val result = snackbar.showSnackbar(
+                    if (task.done) taskReopened else taskCompleted, undo, duration = SnackbarDuration.Short,
+                )
+                if (result == SnackbarResult.ActionPerformed) tasks.toggle(task.copy(done = !task.done))
+            }
+        }
+    }
     val upcoming by work.upcoming.collectAsStateWithLifecycle(WorkLoad.Loading)
     var plansAttempt by remember(date) { mutableIntStateOf(0) }
     val planState by key(date) {
@@ -110,8 +135,9 @@ internal fun TodayScreen(
         session.day == day && session.planId != null &&
             state.habits.any { habit -> habit.sessions.any { it.id == session.id } }
     }
+    val archivedIds = state.habits.filter { it.habit.archived }.mapTo(mutableSetOf()) { it.habit.id }
     val linkedHabits = plans.mapNotNull { it.plan.habitId }.toSet()
-    val shownHabits = state.habits.filter { progress ->
+    val shownHabits = state.active.filter { progress ->
         progress.habit.isScheduled(date.dayOfWeek) || progress.habit.id in linkedHabits
     }
 
@@ -147,7 +173,8 @@ internal fun TodayScreen(
                     }
                     for (entry in current.entries) {
                         val planTimer = activeToday?.takeIf { it.planId == entry.plan.id }
-                        TodayPlanCard(entry, planTimer, !timer.busy && active == null) { plan ->
+                        TodayPlanCard(entry, planTimer, !timer.busy && active == null,
+                            archived = entry.plan.habitId in archivedIds) { plan ->
                             val habit = state.habits.firstOrNull { it.habit.id == plan.habitId }
                             val seconds = suggestedPlanSeconds(plan, habit, entry.recordedMillis)
                             startTimer(TimerStartRequest(seconds * 1_000L, planId = plan.id))
@@ -165,13 +192,13 @@ internal fun TodayScreen(
                         AppIcon(R.drawable.ic_timer_status, description = stringResource(R.string.timer))
                     }
                 }
-                if (state.habits.isNotEmpty()) {
+                if (state.active.isNotEmpty()) {
                     FilledTonalIconButton(onClick = { habits.open(Screen.HabitEditor()) }) {
                         AppIcon(R.drawable.ic_add, description = stringResource(R.string.create_habit))
                     }
                 }
             }
-            if (state.habits.isEmpty()) {
+            if (state.active.isEmpty()) {
                 FirstHabitCard { habits.open(Screen.HabitEditor()) }
             } else {
                 if (state.scheduled.count { !it.completedToday && it.habit.targetMinutes == null } >= 2) {
@@ -185,26 +212,41 @@ internal fun TodayScreen(
                 for (progress in shownHabits) {
                     TodayHabitCard(progress) { habits.open(Screen.HabitDetails(progress.habit.id)) }
                 }
-                TextButton({ habits.open(Screen.AllHabits) }, Modifier.align(Alignment.End)) {
+            }
+            if (state.habits.isNotEmpty()) {
+                TextButton(habits::openHabitList, Modifier.align(Alignment.End)) {
                     Text(stringResource(R.string.all_habits))
                 }
             }
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SectionHeading(R.string.today_tasks)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SectionHeading(R.string.task_tab, Modifier.weight(1f))
+                TextButton({ habits.selectTab(Tab.Tasks) }) { Text(stringResource(R.string.today_tasks_open)) }
+            }
             when (val current = taskState) {
                 TaskState.Loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
                 TaskState.Failed -> TodaySectionError(R.string.task_load_error, tasks::retry)
                 is TaskState.Ready -> {
-                    val due = current.items.filter { it.deadlineDay == day }
-                    if (due.isEmpty()) {
-                        TodayEmptyCard(R.string.today_tasks_empty, R.string.today_tasks_open) {
-                            habits.selectTab(Tab.Tasks)
+                    val due = current.items.dueTasks(day)
+                    if (due.overdue.isEmpty() && due.today.isEmpty()) {
+                        Panel(Modifier.fillMaxWidth()) {
+                            Text(stringResource(R.string.today_tasks_empty), Modifier.padding(12.dp))
                         }
                     }
-                    for (task in due) {
-                        TaskCard(task, enabled = !tasks.busy, today = true) { tasks.toggle(task) }
+                    if (due.overdue.isNotEmpty()) {
+                        Text(stringResource(R.string.task_overdue_count, due.overdue.size),
+                            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.error)
+                        for (task in due.overdue) {
+                            TaskCard(task, enabled = !tasks.busy, day = day) { toggle(task) }
+                        }
+                    }
+                    if (due.overdue.isNotEmpty() && due.today.isNotEmpty()) {
+                        Text(stringResource(R.string.task_due_today), style = MaterialTheme.typography.labelLarge)
+                    }
+                    for (task in due.today) {
+                        TaskCard(task, enabled = !tasks.busy, day = day) { toggle(task) }
                     }
                     if (tasks.failed) {
                         Text(stringResource(R.string.task_save_error), color = MaterialTheme.colorScheme.error)
@@ -264,6 +306,7 @@ private fun TodayPlanCard(
     entry: DayPlanProgress,
     active: ActiveTimer?,
     canStart: Boolean,
+    archived: Boolean,
     start: (DayPlan) -> Unit,
 ) {
     val plan = entry.plan
@@ -297,6 +340,7 @@ private fun TodayPlanCard(
             when {
                 active != null -> PlanStatus(stringResource(if (active.running) R.string.today_plan_running else R.string.today_plan_paused))
                 hasFinished && hint != null -> PlanStatus(hint)
+                archived -> PlanStatus(stringResource(R.string.habit_archived))
                 plan.habitId != null -> {
                     val label = if (recorded > 0) R.string.today_plan_start_again else R.string.timer_start
                     val description = stringResource(R.string.today_plan_start_description, plan.title)
@@ -338,6 +382,7 @@ private fun TodayHabitCard(progress: HabitProgress, open: () -> Unit) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(progress.habit.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 HabitDayProgress(progress)
+                WeeklyGoalLabel(progress)
                 if (target != null) {
                     val remaining = target * 60_000L - progress.todayMillis
                     val label = if (progress.completedToday) stringResource(R.string.habit_goal_met)

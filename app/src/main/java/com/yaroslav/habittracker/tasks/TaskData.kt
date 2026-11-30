@@ -6,12 +6,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Entity
 import androidx.room.Insert
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import com.yaroslav.habittracker.HabitTrackerApplication
+import com.yaroslav.habittracker.R
 import com.yaroslav.habittracker.calendar.CALENDAR_YEARS
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
@@ -28,24 +30,41 @@ import kotlinx.coroutines.launch
 
 internal const val TASK_TITLE_LIMIT = 100
 
+internal enum class TaskPriority(val value: Int, val label: Int) {
+    Low(-1, R.string.task_priority_low),
+    Normal(0, R.string.task_priority_normal),
+    High(1, R.string.task_priority_high),
+}
+
+internal data class DueTasks(val overdue: List<ChecklistTask>, val today: List<ChecklistTask>)
+
+internal fun List<ChecklistTask>.dueTasks(day: Long): DueTasks = DueTasks(
+    overdue = filter { !it.done && it.deadlineDay != null && it.deadlineDay < day },
+    today = filter { it.deadlineDay == day }.sortedBy { it.done },
+)
+
 @Entity(tableName = "tasks")
 data class ChecklistTask(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val title: String,
     val deadlineDay: Long? = null,
     val done: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val priority: Int = 0,
 )
 
 @Dao
 internal interface TaskDao {
-    @Query("SELECT * FROM tasks ORDER BY deadlineDay IS NULL, deadlineDay, id")
+    @Query("SELECT * FROM tasks ORDER BY done, priority DESC, deadlineDay IS NULL, deadlineDay, id")
     fun observe(): Flow<List<ChecklistTask>>
 
     @Insert
     suspend fun insert(task: ChecklistTask)
 
-    @Query("UPDATE tasks SET done = :done WHERE id = :id")
-    suspend fun setDone(id: Long, done: Boolean)
+    @Query("UPDATE tasks SET title = :title, deadlineDay = :deadline, priority = :priority WHERE id = :id")
+    suspend fun update(id: Long, title: String, deadline: Long?, priority: Int): Int
+
+    @Query("UPDATE tasks SET done = :done WHERE id = :id AND done = :expected")
+    suspend fun setDone(id: Long, done: Boolean, expected: Boolean): Int
 }
 
 internal sealed interface TaskState {
@@ -76,17 +95,21 @@ internal class TaskViewModel(application: Application) : AndroidViewModel(applic
         failed = false
     }
 
-    fun add(title: String, deadline: LocalDate?, saved: () -> Unit) {
+    fun save(id: Long?, title: String, deadline: LocalDate?, priority: TaskPriority, saved: () -> Unit) {
         val normalized = title.trim()
         if (normalized.length !in 1..TASK_TITLE_LIMIT) return
         if (deadline != null && deadline.year !in CALENDAR_YEARS) return
         write {
-            dao.insert(ChecklistTask(title = normalized, deadlineDay = deadline?.toEpochDay()))
+            val day = deadline?.toEpochDay()
+            if (id == null) dao.insert(ChecklistTask(title = normalized, deadlineDay = day, priority = priority.value))
+            else check(dao.update(id, normalized, day, priority.value) == 1)
             saved()
         }
     }
 
-    fun toggle(task: ChecklistTask) = write { dao.setDone(task.id, !task.done) }
+    fun toggle(task: ChecklistTask, changed: () -> Unit = {}) = write {
+        if (dao.setDone(task.id, !task.done, task.done) == 1) changed()
+    }
 
     private fun write(action: suspend () -> Unit) {
         if (busy) return

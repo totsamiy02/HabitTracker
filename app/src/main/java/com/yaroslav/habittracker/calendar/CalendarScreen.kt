@@ -423,11 +423,15 @@ private fun Agenda(
         Text(stringResource(R.string.work_empty_plans), color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if (agenda.plans.isNotEmpty()) {
-        val names = agenda.habits.associate { it.id to it.name }
+        val linkedHabits = agenda.habits.associateBy { it.id }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SectionTitle(R.string.work_personal_plans)
             for (plan in agenda.plans) {
-                PlanCard(plan, names[plan.habitId], allowStart, { edit(plan) }, { launchTimer(plan) })
+                val habit = linkedHabits[plan.habitId]
+                PlanCard(
+                    plan, habit?.name, archived = habit?.archived == true, allowStart = allowStart,
+                    edit = { edit(plan) }, start = { launchTimer(plan) },
+                )
             }
         }
     }
@@ -486,6 +490,7 @@ private fun CalendarProgressCard(progress: HabitProgress) {
 private fun PlanCard(
     plan: DayPlan,
     habitName: String?,
+    archived: Boolean,
     allowStart: Boolean,
     edit: () -> Unit,
     start: () -> Unit,
@@ -507,6 +512,10 @@ private fun PlanCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            if (archived) {
+                Text(stringResource(R.string.habit_archived), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             val duration = plan.durationMinutes?.let { stringResource(R.string.calendar_duration_minutes, it) }
             val repeat = repeatLabel(plan.repeatMask).takeIf { plan.repeatMask != 0 }
             val reminder = reminderLabel(plan.reminderMinutes).takeIf { plan.reminderMinutes != null }
@@ -524,7 +533,7 @@ private fun PlanCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (habitName != null) {
-                    TextButton(onClick = start, enabled = allowStart, modifier = Modifier.weight(1f)) {
+                    TextButton(onClick = start, enabled = allowStart && !archived, modifier = Modifier.weight(1f)) {
                         Text(stringResource(R.string.calendar_start_timer), textAlign = TextAlign.Center)
                     }
                 }

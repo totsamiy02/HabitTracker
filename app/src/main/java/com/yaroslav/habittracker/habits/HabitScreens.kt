@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -44,10 +45,29 @@ internal fun LocalDate.historyLabel(): String = format(historyFormat)
 
 
 @Composable
-internal fun AllHabitsScreen(state: HabitsState.Loaded, create: () -> Unit, open: (Long) -> Unit) {
+internal fun AllHabitsScreen(
+    state: HabitsState.Loaded,
+    archived: Boolean,
+    select: (Boolean) -> Unit,
+    create: () -> Unit,
+    open: (Long) -> Unit,
+) {
+    val shown = if (archived) state.habits.filter { it.habit.archived } else state.active
     ScreenContent {
-        Button(create, Modifier.fillMaxWidth()) { Text(stringResource(R.string.create_habit)) }
-        for (progress in state.habits) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(!archived, { select(false) }, { Text(stringResource(R.string.habit_active_list)) },
+                modifier = Modifier.weight(1f))
+            FilterChip(archived, { select(true) }, { Text(stringResource(R.string.habit_archive)) },
+                modifier = Modifier.weight(1f))
+        }
+        if (!archived) Button(create, Modifier.fillMaxWidth()) { Text(stringResource(R.string.create_habit)) }
+        if (shown.isEmpty()) {
+            Panel(Modifier.fillMaxWidth()) {
+                Text(stringResource(if (archived) R.string.habit_archive_empty else R.string.habit_active_empty),
+                    Modifier.padding(16.dp))
+            }
+        }
+        for (progress in shown) {
             HabitCard(progress) { open(progress.habit.id) }
         }
     }
@@ -82,7 +102,12 @@ private fun HabitCard(progress: HabitProgress, open: () -> Unit) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(progress.habit.name, style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold)
-                HabitDayProgress(progress)
+                if (progress.habit.archived) {
+                    Text(stringResource(R.string.habit_archived), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    HabitDayProgress(progress)
+                    WeeklyGoalLabel(progress)
+                }
                 Text(
                     stringResource(R.string.mosaic_progress, progress.completedDays, mosaicLayout(progress.completedDays).capacity),
                     style = MaterialTheme.typography.bodySmall,
@@ -150,7 +175,10 @@ internal fun BulkMarkScreen(state: HabitsState.Loaded, writing: Boolean, save: (
 @Composable
 internal fun HabitDetailsScreen(
     progress: HabitProgress,
+    date: LocalDate,
     writing: Boolean,
+    restore: () -> Unit,
+    saveWeekly: (Int?, () -> Unit) -> Unit,
     markToday: () -> Unit,
     undoToday: () -> Unit,
     openTimer: () -> Unit,
@@ -159,6 +187,7 @@ internal fun HabitDetailsScreen(
 ) {
     val layout = mosaicLayout(progress.completedDays)
     val timed = progress.habit.targetMinutes != null
+    val archived = progress.habit.archived
 
     ScreenContent {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -166,9 +195,23 @@ internal fun HabitDetailsScreen(
             if (progress.habit.description.isNotBlank()) {
                 Text(progress.habit.description, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Text(scheduleLabel(progress.habit.weekdays), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                if (archived) stringResource(R.string.habit_archived) else scheduleLabel(progress.habit.weekdays),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
-        if (timed) HabitDayProgress(progress)
+        if (archived) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                shape = RoundedCornerShape(16.dp),
+            ) {
+                Text(stringResource(R.string.habit_archive_summary), Modifier.padding(14.dp))
+            }
+        } else {
+            if (timed) HabitDayProgress(progress)
+            WeeklyGoalCard(progress, date, writing, saveWeekly)
+        }
         Panel(Modifier.fillMaxWidth()) {
             Column(
                 Modifier.fillMaxWidth().padding(20.dp),
@@ -186,14 +229,14 @@ internal fun HabitDetailsScreen(
                 Mosaic(
                     completedDays = progress.completedDays,
                     modifier = Modifier.widthIn(max = minOf(51.dp * layout.side, 400.dp)).fillMaxWidth(),
-                    highlightNext = !timed && !progress.completedToday && layout.capacity > progress.completedDays,
-                    emphasizeLast = progress.completedToday,
-                    onMarkToday = if (writing || timed || progress.completedToday) null else markToday,
+                    highlightNext = !archived && !timed && !progress.completedToday && layout.capacity > progress.completedDays,
+                    emphasizeLast = !archived && progress.completedToday,
+                    onMarkToday = if (archived || writing || timed || progress.completedToday) null else markToday,
                 )
             }
         }
 
-        if (progress.completedToday) {
+        if (!archived && progress.completedToday) {
             Surface(
                 Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
@@ -209,7 +252,9 @@ internal fun HabitDetailsScreen(
             }
         }
 
-        if (timed) {
+        if (archived) {
+            Button(restore, Modifier.fillMaxWidth(), enabled = !writing) { Text(stringResource(R.string.habit_archive_restore)) }
+        } else if (timed) {
             Button(openTimer, Modifier.fillMaxWidth()) { Text(stringResource(R.string.timer_start_from_habit)) }
             OutlinedButton(addTime, Modifier.fillMaxWidth()) { Text(stringResource(R.string.add_time)) }
         } else if (progress.completedToday) {

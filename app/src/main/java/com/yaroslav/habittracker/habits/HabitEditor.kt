@@ -29,7 +29,7 @@ import com.yaroslav.habittracker.ui.ScreenContent
 import java.time.DayOfWeek
 
 @StringRes
-private val weekdayLabels = listOf(
+internal val weekdayLabels = listOf(
     R.string.weekday_mon, R.string.weekday_tue, R.string.weekday_wed, R.string.weekday_thu,
     R.string.weekday_fri, R.string.weekday_sat, R.string.weekday_sun,
 )

@@ -31,6 +31,8 @@ internal fun HabitSnapshot.toBackupDocument(): String {
             put("description", habit.description)
             put("weekdays", habit.weekdays)
             put("targetMinutes", habit.targetMinutes ?: JSONObject.NULL)
+            put("archived", habit.archived)
+            put("weeklyGoal", habit.weeklyGoal ?: JSONObject.NULL)
         })
     }
 
@@ -83,6 +85,7 @@ internal fun HabitSnapshot.toBackupDocument(): String {
             put("title", task.title)
             put("deadline", task.deadlineDay?.let { LocalDate.ofEpochDay(it).toString() } ?: JSONObject.NULL)
             put("done", task.done)
+            put("priority", task.priority)
         }
     })
     val shiftEntries = JSONArray(shifts.map { shift ->

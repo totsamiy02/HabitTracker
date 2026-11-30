@@ -35,7 +35,7 @@ import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal const val BACKUP_FORMAT = 6
+internal const val BACKUP_FORMAT = 7
 private const val MAX_BACKUP_BYTES = 8L * 1024 * 1024
 private const val MAX_JSON_DEPTH = 16
 
@@ -84,6 +84,8 @@ internal fun readBackup(input: InputStream): BackupPayload {
             description = habit.string("description").also { verify(it.length <= 16_384) },
             weekdays = if (version >= 2L) habit.int("weekdays", 1..ALL_WEEKDAYS) else ALL_WEEKDAYS,
             targetMinutes = if (version >= 2L) habit.optionalInt("targetMinutes", 1..MAX_SESSION_MINUTES) else null,
+            archived = version >= 7L && habit.flag("archived"),
+            weeklyGoal = if (version >= 7L) habit.required("weeklyGoal")?.asNumber()?.checkedInt(1..7) else null,
         )
     }
     val habitIds = unique(habits.map(Habit::id))
@@ -140,8 +142,11 @@ internal fun readBackup(input: InputStream): BackupPayload {
 
     val tasks = if (version >= 4L) root.objects("tasks").map { task ->
         ChecklistTask(
-            task.id("id"), task.title("title", TASK_TITLE_LIMIT), task.optionalDate("deadline"),
-            task.required("done") as? Boolean ?: throw InvalidBackup(),
+            id = task.id("id"),
+            title = task.title("title", TASK_TITLE_LIMIT),
+            deadlineDay = task.optionalDate("deadline"),
+            done = task.flag("done"),
+            priority = if (version >= 7L) task.int("priority", -1..1) else 0,
         )
     } else emptyList()
     unique(tasks.map(ChecklistTask::id))

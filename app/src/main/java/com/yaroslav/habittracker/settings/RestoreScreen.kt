@@ -113,6 +113,9 @@ private fun BackupReview(copy: BackupCounts, current: BackupCounts? = null) {
                 HorizontalDivider()
             }
             ReviewRow(R.string.habits, copy.habits, current?.habits)
+            if (copy.archivedHabits > 0 || (current?.archivedHabits ?: 0) > 0) {
+                ReviewRow(R.string.backup_archived_habits, copy.archivedHabits, current?.archivedHabits)
+            }
             ReviewRow(R.string.backup_completions, copy.marks, current?.marks)
             ReviewRow(R.string.backup_sessions, copy.sessions, current?.sessions)
             ReviewRow(R.string.calendar_backup_plans, copy.plans, current?.plans)

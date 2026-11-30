@@ -39,6 +39,7 @@ import com.yaroslav.habittracker.calendar.CalendarViewModel
 import com.yaroslav.habittracker.calendar.DayPlan
 import com.yaroslav.habittracker.habits.AllHabitsScreen
 import com.yaroslav.habittracker.habits.BulkMarkScreen
+import com.yaroslav.habittracker.habits.HabitActions
 import com.yaroslav.habittracker.habits.HabitDetailsScreen
 import com.yaroslav.habittracker.habits.HabitEditorScreen
 import com.yaroslav.habittracker.habits.HabitProgress
@@ -210,10 +211,14 @@ private fun HabitTrackerApp(
                             }
                         },
                         actions = {
-                            if (screen is Screen.HabitDetails) {
-                                IconButton(onClick = { habits.open(Screen.HabitEditor(screen.id)) }) {
-                                    AppIcon(R.drawable.ic_habit_edit, description = stringResource(R.string.edit_habit))
-                                }
+                            if (screen is Screen.HabitDetails &&
+                                allHabits.any { it.habit.id == screen.id && !it.habit.archived }
+                            ) {
+                                HabitActions(
+                                    writing = habits.writing,
+                                    edit = { habits.open(Screen.HabitEditor(screen.id)) },
+                                    archive = { habits.setArchived(screen.id, true) },
+                                )
                             }
                         },
                         colors = TopAppBarDefaults.topAppBarColors(
@@ -268,6 +273,7 @@ private fun HabitTrackerApp(
                             calendar = calendar,
                             work = work,
                             tasks = tasks,
+                            snackbar = snackbar,
                             timer = timer,
                             active = active,
                             openTimer = { openTimer() },
@@ -286,7 +292,7 @@ private fun HabitTrackerApp(
                     }
                     Tab.Tasks -> {
                         val taskState by tasks.tasks.collectAsStateWithLifecycle()
-                        TaskScreen(tasks, taskState, timerBar)
+                        TaskScreen(tasks, taskState, timerBar, (dailyState as? HabitsState.Loaded)?.date ?: LocalDate.now())
                     }
                     Tab.Settings -> SettingsScreen(
                         openUpdates = { habits.open(Screen.Updates) },
@@ -308,10 +314,13 @@ private fun HabitTrackerApp(
                         }
                     }
                 }
-                is Screen.HabitDetails -> WhenHabitLoaded(dailyState, screen.id, habits) { _, progress ->
+                is Screen.HabitDetails -> WhenHabitLoaded(dailyState, screen.id, habits) { date, progress ->
                     HabitDetailsScreen(
                         progress = progress,
+                        date = date,
                         writing = habits.writing,
+                        restore = { habits.setArchived(screen.id, false) },
+                        saveWeekly = { goal, saved -> habits.setWeeklyGoal(screen.id, goal, saved) },
                         markToday = { habits.markToday(screen.id) },
                         undoToday = { habits.setMark(screen.id, LocalDate.now(), complete = false) },
                         openTimer = { openTimer(screen.id) },
@@ -332,7 +341,12 @@ private fun HabitTrackerApp(
                         remove = session?.let { { habits.removeSession(screen.habitId, it.id) } })
                 }
                 Screen.AllHabits -> WhenHabitsLoaded(dailyState, habits::retry) { state ->
-                    AllHabitsScreen(state, { habits.open(Screen.HabitEditor()) }) {
+                    AllHabitsScreen(
+                        state = state,
+                        archived = habits.showArchived,
+                        select = habits::filterHabits,
+                        create = { habits.open(Screen.HabitEditor()) },
+                    ) {
                         habits.open(Screen.HabitDetails(it))
                     }
                 }

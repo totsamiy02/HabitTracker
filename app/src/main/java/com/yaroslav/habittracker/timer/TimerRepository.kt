@@ -29,9 +29,12 @@ internal class TimerRepository(
     ): ActiveTimer = database.withTransaction {
         timer.active()?.let { return@withTransaction it }
         require(limitMillis == null || limitMillis in 1..MAX_SESSION_MINUTES * 60_000L)
-        val selected = habitIds.filter { habits.find(it)?.targetMinutes != null }.toMutableSet()
+        val selected = habitIds.filter { id ->
+            habits.find(id)?.let { !it.archived && it.targetMinutes != null } == true
+        }.toMutableSet()
         if (planId != null) {
             val habitId = requireNotNull(database.calendar().find(planId)?.habitId)
+            require(habits.find(habitId)?.archived == false)
             selected.add(habitId)
         }
         val now = now()
@@ -97,10 +100,12 @@ internal class TimerRepository(
             require(durationMillis in 1..MAX_SESSION_MINUTES * 60_000L && !date.isAfter(LocalDate.now()))
             if (sessionId != null) {
                 val record = requireNotNull(habits.record(habitId))
+                check(!record.habit.archived)
                 val current = requireNotNull(record.sessions.firstOrNull { it.id == sessionId })
                 timer.updateSession(current.copy(day = date.toEpochDay(), durationMillis = durationMillis))
             } else {
-                require(habits.find(habitId)?.targetMinutes != null)
+                val habit = requireNotNull(habits.find(habitId))
+                require(!habit.archived && habit.targetMinutes != null)
                 val id = UUID.randomUUID().toString()
                 timer.insertSession(FocusSession(id, date.toEpochDay(), durationMillis, null, now().wallMillis))
                 timer.linkHabits(listOf(SessionHabit(id, habitId)))
@@ -109,7 +114,7 @@ internal class TimerRepository(
 
     suspend fun deleteSession(habitId: Long, id: String) = database.withTransaction {
         val record = requireNotNull(habits.record(habitId))
-        require(record.sessions.any { it.id == id })
+        require(!record.habit.archived && record.sessions.any { it.id == id })
         timer.deleteSession(id)
     }
 }

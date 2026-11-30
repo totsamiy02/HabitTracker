@@ -33,6 +33,8 @@ import com.yaroslav.habittracker.work.WorkCycle
 import com.yaroslav.habittracker.work.WorkDao
 import com.yaroslav.habittracker.work.WorkShift
 import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.temporal.TemporalAdjusters.previousOrSame
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -46,9 +48,13 @@ data class Habit(
     val description: String,
     @ColumnInfo(defaultValue = "127") val weekdays: Int = ALL_WEEKDAYS,
     val targetMinutes: Int? = null,
+    @ColumnInfo(defaultValue = "0") val archived: Boolean = false,
+    val weeklyGoal: Int? = null,
 ) {
     fun isScheduled(day: DayOfWeek): Boolean = weekdays and weekdayBit(day) != 0
 }
+
+internal fun LocalDate.weekStart(): LocalDate = with(previousOrSame(DayOfWeek.MONDAY))
 
 internal fun weekdayBit(day: DayOfWeek): Int = 1 shl (day.value - 1)
 
@@ -88,10 +94,12 @@ data class HabitRecord(
                 if (duration >= goal * MILLIS_PER_MINUTE) completedDates.add(date)
             }
         }
+        val weekStart = LocalDate.ofEpochDay(day).weekStart().toEpochDay()
         return HabitProgress(
             habit = habit,
             completedDays = completedDates.size,
             completedToday = day in completedDates,
+            weekCompletedDays = completedDates.filterTo(mutableSetOf()) { it in weekStart..weekStart + 6 },
             todayMillis = minutes[day] ?: 0L,
             marks = marks.map { it.day }.sortedDescending(),
             sessions = sessions.sortedWith(compareByDescending<FocusSession> { it.day }
@@ -107,6 +115,7 @@ data class HabitProgress(
     val todayMillis: Long = 0,
     val marks: List<Long> = emptyList(),
     val sessions: List<FocusSession> = emptyList(),
+    val weekCompletedDays: Set<Long> = emptySet(),
 )
 
 data class HabitSnapshot(
@@ -142,6 +151,12 @@ interface HabitDao {
     @Query("SELECT * FROM habits WHERE id = :id")
     suspend fun find(id: Long): Habit?
 
+    @Query("UPDATE habits SET archived = :archived WHERE id = :id")
+    suspend fun setArchived(id: Long, archived: Boolean): Int
+
+    @Query("UPDATE habits SET weeklyGoal = :goal WHERE id = :id AND archived = 0")
+    suspend fun setWeeklyGoal(id: Long, goal: Int?): Int
+
     @Insert
     suspend fun insert(habit: Habit): Long
 
@@ -170,7 +185,7 @@ interface HabitDao {
     suspend fun markSeveral(habitIds: Set<Long>, day: Long) {
         for (id in habitIds) {
             val habit = find(id) ?: continue
-            if (habit.targetMinutes == null) mark(HabitCompletion(id, day))
+            if (!habit.archived && habit.targetMinutes == null) mark(HabitCompletion(id, day))
         }
     }
 
@@ -223,10 +238,11 @@ interface HabitDao {
         ActiveTimer::class, DayPlan::class, PlanSkip::class, ChecklistTask::class,
         WorkShift::class, ShiftTemplate::class, WorkCycle::class,
     ],
-    version = 6,
+    version = 7,
     autoMigrations = [
         AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3),
         AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6),
+        AutoMigration(from = 6, to = 7),
     ],
 )
 abstract class HabitDatabase : RoomDatabase() {

@@ -189,6 +189,39 @@ class CalendarMigrationTest {
         Unit
     }
 
+    @Test
+    fun versionSixTasksAndHabitsKeepTheirDataAndGetSafeDefaults() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "habits-tasks-migration-${UUID.randomUUID()}.db"
+        try {
+            context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { old ->
+                createSchema(old, readSchema(6), 6)
+                old.execSQL("INSERT INTO habits (id, name, description) VALUES (9, 'Чтение', 'Вечером')")
+                old.execSQL("INSERT INTO habit_completions (habitId, day) VALUES (9, 20000)")
+                old.execSQL("INSERT INTO tasks (id, title, deadlineDay, done) VALUES (3, 'Посылка', 20000, 1)")
+            }
+            val database = Room.databaseBuilder(context, HabitDatabase::class.java, name).build()
+            try {
+                val snapshot = database.habits().snapshot()
+                val habit = snapshot.habits.single()
+                val task = snapshot.tasks.single()
+                assertEquals("Вечером", habit.description)
+                assertFalse(habit.archived)
+                assertNull(habit.weeklyGoal)
+                assertEquals(listOf(HabitCompletion(9, 20_000)), snapshot.completions)
+                assertEquals("Посылка", task.title)
+                assertEquals(20_000L, task.deadlineDay)
+                assertTrue(task.done)
+                assertEquals(0, task.priority)
+            } finally {
+                database.close()
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+        Unit
+    }
+
     private fun readSchema(version: Int): JSONObject {
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
         val schemaPath = "com.yaroslav.habittracker.habits.HabitDatabase/$version.json"

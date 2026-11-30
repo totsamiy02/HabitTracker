@@ -45,7 +45,8 @@ internal sealed interface HabitsState {
     data object Loading : HabitsState
     data object Failed : HabitsState
     data class Loaded(val date: LocalDate, val habits: List<HabitProgress>) : HabitsState {
-        val scheduled: List<HabitProgress> get() = habits.filter { it.habit.isScheduled(date.dayOfWeek) }
+        val active: List<HabitProgress> get() = habits.filterNot { it.habit.archived }
+        val scheduled: List<HabitProgress> get() = active.filter { it.habit.isScheduled(date.dayOfWeek) }
     }
 }
 
@@ -81,6 +82,33 @@ internal class HabitsViewModel(application: Application) : AndroidViewModel(appl
         if (this.screen != screen) stack = stack + screen
     }
 
+    var showArchived by mutableStateOf(false)
+        private set
+
+    fun openHabitList() {
+        showArchived = false
+        open(Screen.AllHabits)
+    }
+
+    fun filterHabits(archived: Boolean) {
+        showArchived = archived
+    }
+
+    fun setArchived(id: Long, archived: Boolean) = write(R.string.habit_save_error) {
+        check(dao.setArchived(id, archived) == 1)
+        if (screen == Screen.HabitDetails(id)) {
+            goBack()
+            openHabitList()
+            showNotice(if (archived) R.string.habit_archive_saved else R.string.habit_archive_restored)
+        }
+    }
+
+    fun setWeeklyGoal(id: Long, goal: Int?, saved: () -> Unit) = write(R.string.habit_save_error) {
+        require(goal == null || goal in 1..7)
+        check(dao.setWeeklyGoal(id, goal) == 1)
+        saved()
+    }
+
     fun goBack() {
         if (stack.size > 1) stack = stack.dropLast(1)
     }
@@ -108,6 +136,7 @@ internal class HabitsViewModel(application: Application) : AndroidViewModel(appl
             } else {
                 app.database.withTransaction {
                     val previous = requireNotNull(dao.record(id))
+                    check(!previous.habit.archived)
                     val oldGoal = previous.habit.targetMinutes
                     if (oldGoal != null && goal == null) {
                         val byDay = previous.sessions.groupingBy { it.day }.fold(0L) { sum, session ->
@@ -117,7 +146,7 @@ internal class HabitsViewModel(application: Application) : AndroidViewModel(appl
                             if (duration >= oldGoal * 60_000L) dao.mark(HabitCompletion(id, day))
                         }
                     }
-                    dao.update(habit)
+                    dao.update(habit.copy(weeklyGoal = previous.habit.weeklyGoal))
                 }
                 if (screen == editor) goBack()
             }
@@ -140,12 +169,15 @@ internal class HabitsViewModel(application: Application) : AndroidViewModel(appl
         if (date.isAfter(LocalDate.now())) return
         val day = date.toEpochDay()
         write(R.string.habit_mark_error) {
-            if (!complete) {
-                dao.removeMark(HabitCompletion(habitId, day))
-            } else if (previousDay != null) {
-                if (!dao.moveMark(habitId, previousDay, day)) showNotice(R.string.habit_mark_exists)
-            } else {
-                if (dao.mark(HabitCompletion(habitId, day)) == -1L) showNotice(R.string.habit_mark_exists)
+            app.database.withTransaction {
+                check(dao.find(habitId)?.archived == false)
+                if (!complete) {
+                    dao.removeMark(HabitCompletion(habitId, day))
+                } else if (previousDay != null) {
+                    if (!dao.moveMark(habitId, previousDay, day)) showNotice(R.string.habit_mark_exists)
+                } else if (dao.mark(HabitCompletion(habitId, day)) == -1L) {
+                    showNotice(R.string.habit_mark_exists)
+                }
             }
         }
     }

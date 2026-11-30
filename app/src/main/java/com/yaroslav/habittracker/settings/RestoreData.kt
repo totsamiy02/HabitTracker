@@ -27,6 +27,7 @@ internal data class BackupCounts(
     val templates: Int = 0,
     val cycles: Int = 0,
     val shiftSkips: Int = 0,
+    val archivedHabits: Int = 0,
 ) {
     val hasRecords: Boolean get() = habits + marks + sessions + plans + tasks + shifts + templates + cycles + shiftSkips > 0
 }
@@ -35,6 +36,7 @@ internal fun HabitSnapshot.counts() =
     BackupCounts(
         habits.size, completions.size, sessions.size, plans.size, tasks.size,
         shifts.count { !it.cancelled }, templates.size, cycles.size, shifts.count { it.cancelled },
+        habits.count { it.archived },
     )
 
 @Dao
@@ -43,6 +45,7 @@ internal interface RestoreDao {
         """
         SELECT
             (SELECT count(*) FROM habits) AS habits,
+            (SELECT count(*) FROM habits WHERE archived = 1) AS archivedHabits,
             (SELECT count(*) FROM habit_completions) AS marks,
             (SELECT count(*) FROM focus_sessions) AS sessions,
             (SELECT count(*) FROM day_plans) AS plans,

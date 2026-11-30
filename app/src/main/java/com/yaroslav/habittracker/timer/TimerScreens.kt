@@ -149,7 +149,10 @@ internal fun TimerScreen(
             onSaved(saved)
         }
         else -> {
-            val targets = habits.filter { it.habit.targetMinutes != null || it.habit.id == initialPlan?.habitId }
+            val targets = habits.filter { progress ->
+                val habit = progress.habit
+                !habit.archived && (habit.targetMinutes != null || habit.id == initialPlan?.habitId)
+            }
             TimerSetupScreen(model, targets, initialHabit, initialPlan, startTimer)
         }
     }

@@ -58,10 +58,13 @@ internal fun HistoryScreen(
     var armMove by rememberSaveable { mutableStateOf<Long?>(null) }
     var selectedMark by rememberSaveable { mutableStateOf<Long?>(null) }
     val timed = progress.habit.targetMinutes != null
+    val archived = progress.habit.archived
 
     ScreenContent {
         Text(progress.habit.name, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
-        if (timed) {
+        if (archived) {
+            Text(stringResource(R.string.habit_archived), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else if (timed) {
             HabitDayProgress(progress)
             Button(addTime, Modifier.fillMaxWidth()) { Text(stringResource(R.string.add_time)) }
         } else {
@@ -84,7 +87,7 @@ internal fun HistoryScreen(
             HistoryRow(
                 title = LocalDate.ofEpochDay(day).historyLabel(),
                 hint = null,
-                open = { selectedMark = day },
+                open = if (archived) null else ({ selectedMark = day }),
             )
         }
         if (progress.sessions.isNotEmpty()) {
@@ -95,11 +98,12 @@ internal fun HistoryScreen(
             val start = session.startedAtMillis?.let {
                 Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(hourFormat)
             } ?: stringResource(R.string.time_manual)
-            HistoryRow(title = date, hint = start, end = clockText(session.durationMillis)) { editTime(session.id) }
+            HistoryRow(title = date, hint = start, end = clockText(session.durationMillis),
+                open = if (archived) null else ({ editTime(session.id) }))
         }
     }
 
-    selectedMark?.let { mark ->
+    selectedMark?.takeUnless { archived }?.let { mark ->
         AlertDialog(
             onDismissRequest = { selectedMark = null },
             title = { Text(LocalDate.ofEpochDay(mark).historyLabel()) },
@@ -118,7 +122,7 @@ internal fun HistoryScreen(
             },
         )
     }
-    if (chooseDate) {
+    if (chooseDate && !archived) {
         DayPicker(
             initial = armMove?.let(LocalDate::ofEpochDay) ?: today.minusDays(1),
             maxDate = today,
@@ -132,7 +136,7 @@ internal fun HistoryScreen(
 }
 
 @Composable
-private fun HistoryRow(title: String, hint: String?, end: String? = null, open: () -> Unit) {
+private fun HistoryRow(title: String, hint: String?, end: String? = null, open: (() -> Unit)?) {
     Panel(Modifier.fillMaxWidth(), onClick = open) {
         Row(
             Modifier.padding(16.dp),
@@ -144,7 +148,7 @@ private fun HistoryRow(title: String, hint: String?, end: String? = null, open: 
                 if (hint != null) Text(hint, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (end != null) Text(end, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-            AppIcon(R.drawable.ic_next)
+            if (open != null) AppIcon(R.drawable.ic_next)
         }
     }
 }

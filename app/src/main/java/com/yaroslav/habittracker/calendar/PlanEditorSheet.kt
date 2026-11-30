@@ -137,7 +137,7 @@ internal fun PlanEditorSheet(
                         text = { Text(stringResource(R.string.calendar_no_habit)) },
                         onClick = { habitId = null; showHabits = false },
                     )
-                    for (habit in habits) {
+                    for (habit in habits.filter { !it.archived || it.id == initial?.habitId }) {
                         DropdownMenuItem(
                             text = { Text(habit.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                             onClick = { habitId = habit.id; showHabits = false },

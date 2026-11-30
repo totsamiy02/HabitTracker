@@ -2,6 +2,7 @@ package com.yaroslav.habittracker.habits
 
 import com.yaroslav.habittracker.timer.FocusSession
 import java.time.DayOfWeek
+import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -32,6 +33,26 @@ class HabitProgressTest {
         )
         assertEquals(1, record.progress(4).completedDays)
         assertFalse(record.progress(5).completedToday)
+    }
+
+    @Test
+    fun weeklyGoalCountsDistinctCompletedDatesFromMondayThroughSunday() {
+        val monday = LocalDate.of(2026, 11, 30).toEpochDay()
+        val habit = Habit(id = 2, name = "Тренировка", description = "", targetMinutes = 30, weeklyGoal = 3)
+        val record = HabitRecord(
+            habit,
+            listOf(HabitCompletion(2, monday - 1), HabitCompletion(2, monday)),
+            listOf(
+                FocusSession("first", monday, 1_800_000, null, 0),
+                FocusSession("short", monday + 2, 900_000, null, 1),
+                FocusSession("rest", monday + 2, 900_000, null, 2),
+                FocusSession("unfinished", monday + 4, 600_000, null, 3),
+                FocusSession("next", monday + 7, 1_800_000, null, 4),
+            ),
+        )
+        assertEquals(setOf(monday, monday + 2), record.progress(monday + 6).weekCompletedDays)
+        assertEquals(setOf(monday + 7), record.progress(monday + 7).weekCompletedDays)
+        assertEquals(4, record.progress(monday + 6).completedDays)
     }
 
     @Test

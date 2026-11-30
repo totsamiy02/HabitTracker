@@ -9,12 +9,43 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class HabitDatabaseTest {
+    @Test
+    fun archivingRetainsWeeklyGoalAndHistoryAndExcludesBulkMarking() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, HabitDatabase::class.java).build()
+        try {
+            val dao = database.habits()
+            val monday = LocalDate.of(2026, 11, 30).toEpochDay()
+            val id = dao.insert(Habit(name = "Чтение", description = "", weeklyGoal = 3))
+            dao.markSeveral(setOf(id), monday)
+            dao.markSeveral(setOf(id), monday + 2)
+            val before = checkNotNull(dao.record(id)).progress(monday + 3)
+            assertEquals(2, before.completedDays)
+            assertEquals(setOf(monday, monday + 2), before.weekCompletedDays)
+
+            assertEquals(1, dao.setArchived(id, true))
+            dao.markSeveral(setOf(id), monday + 3)
+            assertEquals(0, dao.setWeeklyGoal(id, 5))
+            val archived = checkNotNull(dao.record(id)).progress(monday + 3)
+            assertTrue(archived.habit.archived)
+            assertEquals(before.copy(habit = before.habit.copy(archived = true)), archived)
+
+            assertEquals(1, dao.setArchived(id, false))
+            assertEquals(before, checkNotNull(dao.record(id)).progress(monday + 3))
+            assertEquals(1, dao.setWeeklyGoal(id, null))
+            assertNull(dao.find(id)?.weeklyGoal)
+        } finally {
+            database.close()
+        }
+    }
+
     @Test
     fun recordsOnlyOneCompletionPerDayAndPersistsAfterReopening() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

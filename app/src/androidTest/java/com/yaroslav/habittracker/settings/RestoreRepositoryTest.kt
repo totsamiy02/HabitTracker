@@ -194,6 +194,39 @@ class RestoreRepositoryTest {
         assertEquals(snapshot, database.habits().snapshot())
     }
 
+    @Test
+    fun copyPreservesArchiveWeeklyGoalAndPriorityAndStillReadsVersionSix() = withDatabase { database ->
+        val repository = RestoreRepository(database)
+        val enriched = snapshot.copy(
+            habits = snapshot.habits.map { it.copy(archived = true, weeklyGoal = 3) },
+            tasks = snapshot.tasks.map { it.copy(priority = 1) },
+        )
+        val document = enriched.toBackupDocument()
+        val decoded = readBackup(document.byteInputStream())
+        assertEquals(BACKUP_FORMAT, decoded.version)
+        assertEquals(1, decoded.snapshot.counts().archivedHabits)
+        assertEquals(RestoreResult.Applied, repository.replace(decoded.snapshot, repository.counts()))
+        assertEquals(enriched, database.habits().snapshot())
+
+        val legacy = JSONObject(document).apply {
+            put("formatVersion", 6)
+            getJSONArray("habits").getJSONObject(0).apply {
+                remove("archived")
+                remove("weeklyGoal")
+            }
+            getJSONArray("tasks").getJSONObject(0).remove("priority")
+        }
+        assertEquals(snapshot, readBackup(legacy.toString().byteInputStream()).snapshot)
+
+        val invalid = JSONObject(document)
+        invalid.getJSONArray("habits").getJSONObject(0).put("weeklyGoal", 8)
+        assertThrows(InvalidBackup::class.java) { readBackup(invalid.toString().byteInputStream()) }
+        invalid.getJSONArray("habits").getJSONObject(0).put("weeklyGoal", 3)
+        invalid.getJSONArray("tasks").getJSONObject(0).put("priority", 2)
+        assertThrows(InvalidBackup::class.java) { readBackup(invalid.toString().byteInputStream()) }
+        assertEquals(enriched, database.habits().snapshot())
+    }
+
     private fun withDatabase(block: suspend (HabitDatabase) -> Unit) = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = Room.inMemoryDatabaseBuilder(context, HabitDatabase::class.java).build()
