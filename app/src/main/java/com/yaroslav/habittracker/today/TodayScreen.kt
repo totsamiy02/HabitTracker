@@ -192,13 +192,13 @@ internal fun TodayScreen(
                         AppIcon(R.drawable.ic_timer_status, description = stringResource(R.string.timer))
                     }
                 }
-                if (state.active.isNotEmpty()) {
+                if (state.habits.isNotEmpty()) {
                     FilledTonalIconButton(onClick = { habits.open(Screen.HabitEditor()) }) {
                         AppIcon(R.drawable.ic_add, description = stringResource(R.string.create_habit))
                     }
                 }
             }
-            if (state.active.isEmpty()) {
+            if (state.habits.isEmpty()) {
                 FirstHabitCard { habits.open(Screen.HabitEditor()) }
             } else {
                 if (state.scheduled.count { !it.completedToday && it.habit.targetMinutes == null } >= 2) {
@@ -207,7 +207,8 @@ internal fun TodayScreen(
                     }
                 }
                 if (shownHabits.isEmpty()) {
-                    Text(stringResource(R.string.no_habits_today), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val empty = if (state.active.isEmpty()) R.string.habit_active_empty else R.string.no_habits_today
+                    Text(stringResource(empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 for (progress in shownHabits) {
                     TodayHabitCard(progress) { habits.open(Screen.HabitDetails(progress.habit.id)) }
