@@ -28,7 +28,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -176,7 +175,12 @@ private fun WeeklyGoalEditor(goal: Int?, writing: Boolean, dismiss: () -> Unit, 
                         val decrease = stringResource(R.string.habit_week_less)
                         FilledTonalIconButton({ target-- }, enabled = !writing && target > 1,
                             modifier = Modifier.semantics { contentDescription = decrease }) { Text("−") }
-                        Text(pluralStringResource(R.plurals.habit_week_target_days, target, target), fontWeight = FontWeight.SemiBold)
+                        val unit = when (target) {
+                            1 -> R.string.habit_week_target_one
+                            in 2..4 -> R.string.habit_week_target_few
+                            else -> R.string.habit_week_target_many
+                        }
+                        Text(stringResource(unit, target), fontWeight = FontWeight.SemiBold)
                         FilledTonalIconButton({ target++ }, enabled = !writing && target < 7) {
                             AppIcon(R.drawable.ic_add, description = stringResource(R.string.habit_week_more))
                         }

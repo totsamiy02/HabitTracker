@@ -47,7 +47,7 @@ import com.yaroslav.habittracker.ui.ScreenContent
 import java.time.LocalDate
 
 private enum class TaskFilter(val label: Int) {
-    Active(R.string.task_active), Done(R.string.done), All(R.string.task_all),
+    Active(R.string.task_active), Done(R.string.task_done_filter), All(R.string.task_all),
 }
 
 @OptIn(ExperimentalLayoutApi::class)
