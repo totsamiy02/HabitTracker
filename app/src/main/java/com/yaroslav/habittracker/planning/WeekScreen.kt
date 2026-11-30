@@ -57,7 +57,7 @@ private enum class Topic(val label: Int) {
 @Composable
 internal fun WeekScreen(state: WeekState, model: WeekViewModel, openShift: (LocalDate) -> Unit, openFocus: (String) -> Unit) {
     var topic by rememberSaveable { mutableStateOf(Topic.Work) }
-    var selectedDay by rememberSaveable(state.range.from.toEpochDay(), topic) { mutableStateOf<Long?>(null) }
+    var selectedDay by rememberSaveable(state.range.from.toEpochDay(), state.unit, topic) { mutableStateOf<Long?>(null) }
     ScreenContent {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(state.unit == StatsUnit.Week, { model.select(StatsUnit.Week) }, { Text(stringResource(R.string.stats_week)) })
@@ -65,14 +65,14 @@ internal fun WeekScreen(state: WeekState, model: WeekViewModel, openShift: (Loca
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IconButton({ model.move(-1) }) {
-                AppIcon(R.drawable.ic_back, description = stringResource(R.string.week_previous))
+                AppIcon(R.drawable.ic_back, description = stringResource(R.string.work_previous_period))
             }
             Text(
                 if (state.unit == StatsUnit.Month) workMonthLabel(state.range.from) else rangeLabel(state.range),
                 Modifier.weight(1f), textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold,
             )
             IconButton({ model.move(1) }) {
-                AppIcon(R.drawable.ic_next, description = stringResource(R.string.week_next))
+                AppIcon(R.drawable.ic_next, description = stringResource(R.string.work_next_period))
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
