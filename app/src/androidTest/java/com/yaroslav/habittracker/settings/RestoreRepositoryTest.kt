@@ -256,7 +256,7 @@ class RestoreRepositoryTest {
     @Test
     fun chosenMosaicAndTwoHundredMarksSurviveRestoreAndVersionEightUsesSquare() = withDatabase { database ->
         val repository = RestoreRepository(database)
-        val marks = List(200) { offset -> HabitCompletion(8, day - offset) }
+        val marks = (day - 199..day).map { HabitCompletion(8, it) }
         val decorated = snapshot.copy(
             habits = snapshot.habits.map { it.copy(mosaicTemplate = MosaicTemplate.Heart.id) },
             completions = marks,
