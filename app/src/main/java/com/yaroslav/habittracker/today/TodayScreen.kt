@@ -369,6 +369,7 @@ private fun PlanStatus(text: String) {
 
 @Composable
 private fun TodayHabitCard(progress: HabitProgress, open: () -> Unit) {
+    val layout = progress.mosaicLayout()
     val target = progress.habit.targetMinutes
     val mosaicSize = if (target == null) 36.dp else 66.dp
     Panel(Modifier.fillMaxWidth(), onClick = open) {
@@ -392,9 +393,14 @@ private fun TodayHabitCard(progress: HabitProgress, open: () -> Unit) {
                 }
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Mosaic(progress.completedDays, Modifier.size(mosaicSize), emphasizeLast = progress.completedToday)
+                Mosaic(
+                    progress.completedDays,
+                    Modifier.size(mosaicSize),
+                    emphasizeLast = progress.completedToday,
+                    layout = layout,
+                )
                 Text(
-                    stringResource(R.string.mosaic_progress, progress.completedDays, mosaicLayout(progress.completedDays).capacity),
+                    stringResource(R.string.mosaic_progress, progress.completedDays, layout.capacity),
                     style = MaterialTheme.typography.labelSmall,
                     textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

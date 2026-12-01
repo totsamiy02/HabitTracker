@@ -50,7 +50,12 @@ data class Habit(
     val targetMinutes: Int? = null,
     @ColumnInfo(defaultValue = "0") val archived: Boolean = false,
     val weeklyGoal: Int? = null,
+    @ColumnInfo(defaultValue = "'$DEFAULT_MOSAIC_TEMPLATE'")
+    val mosaicTemplate: String = DEFAULT_MOSAIC_TEMPLATE,
 ) {
+    internal val mosaicPattern: MosaicTemplate
+        get() = MosaicTemplate.fromId(mosaicTemplate) ?: MosaicTemplate.Square
+
     fun isScheduled(day: DayOfWeek): Boolean = weekdays and weekdayBit(day) != 0
 }
 
@@ -169,6 +174,9 @@ interface HabitDao {
     @Query("UPDATE habits SET weeklyGoal = :goal WHERE id = :id AND archived = 0")
     suspend fun setWeeklyGoal(id: Long, goal: Int?): Int
 
+    @Query("UPDATE habits SET mosaicTemplate = :template WHERE id = :id AND archived = 0")
+    suspend fun setMosaicTemplate(id: Long, template: String): Int
+
     @Insert
     suspend fun insert(habit: Habit): Long
 
@@ -250,11 +258,11 @@ interface HabitDao {
         ActiveTimer::class, DayPlan::class, PlanSkip::class, ChecklistTask::class,
         WorkShift::class, ShiftTemplate::class, WorkCycle::class,
     ],
-    version = 8,
+    version = 9,
     autoMigrations = [
         AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3),
         AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6),
-        AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8),
+        AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8), AutoMigration(from = 8, to = 9),
     ],
 )
 abstract class HabitDatabase : RoomDatabase() {

@@ -9,6 +9,8 @@ import com.yaroslav.habittracker.habits.Habit
 import com.yaroslav.habittracker.habits.HabitCompletion
 import com.yaroslav.habittracker.habits.HabitDatabase
 import com.yaroslav.habittracker.habits.HabitSnapshot
+import com.yaroslav.habittracker.habits.MosaicTemplate
+import com.yaroslav.habittracker.habits.mosaicLayout
 import com.yaroslav.habittracker.planning.PlanSkip
 import com.yaroslav.habittracker.planning.WORKDAYS
 import com.yaroslav.habittracker.tasks.ChecklistTask
@@ -233,7 +235,7 @@ class RestoreRepositoryTest {
         val enriched = snapshot.copy(sessions = snapshot.sessions.map { it.copy(note = "Строка 1\nСтрока 2", pomodoroRounds = 2) })
         val document = enriched.toBackupDocument()
         val decoded = readBackup(document.byteInputStream())
-        assertEquals(8, decoded.version)
+        assertEquals(BACKUP_FORMAT, decoded.version)
         assertEquals(RestoreResult.Applied, repository.replace(decoded.snapshot, repository.counts()))
         assertEquals(enriched, database.habits().snapshot())
 
@@ -249,6 +251,39 @@ class RestoreRepositoryTest {
         invalid.getJSONArray("sessions").getJSONObject(0).put("pomodoroRounds", 99)
         assertThrows(InvalidBackup::class.java) { readBackup(invalid.toString().byteInputStream()) }
         assertEquals(enriched, database.habits().snapshot())
+    }
+
+    @Test
+    fun chosenMosaicAndTwoHundredMarksSurviveRestoreAndVersionEightUsesSquare() = withDatabase { database ->
+        val repository = RestoreRepository(database)
+        val marks = List(200) { offset -> HabitCompletion(8, day - offset) }
+        val decorated = snapshot.copy(
+            habits = snapshot.habits.map { it.copy(mosaicTemplate = MosaicTemplate.Heart.id) },
+            completions = marks,
+        )
+        val document = decorated.toBackupDocument()
+        val decoded = readBackup(document.byteInputStream())
+        assertEquals(BACKUP_FORMAT, decoded.version)
+        assertEquals(RestoreResult.Applied, repository.replace(decoded.snapshot, repository.counts()))
+        assertEquals(decorated, database.habits().snapshot())
+        val progress = checkNotNull(database.habits().record(8)).progress(day)
+        assertEquals(200, progress.completedDays)
+        assertEquals(243L, progress.mosaicLayout().capacity)
+
+        val versionEight = JSONObject(document).apply {
+            put("formatVersion", 8)
+            getJSONArray("habits").getJSONObject(0).remove("mosaicTemplate")
+        }
+        val legacy = readBackup(versionEight.toString().byteInputStream())
+        assertEquals(8, legacy.version)
+        assertEquals(snapshot.copy(completions = marks), legacy.snapshot)
+        assertEquals(RestoreResult.Applied, repository.replace(legacy.snapshot, repository.counts()))
+        assertEquals(225L, checkNotNull(database.habits().record(8)).progress(day).mosaicLayout().capacity)
+
+        val invalid = JSONObject(document)
+        invalid.getJSONArray("habits").getJSONObject(0).put("mosaicTemplate", "unknown")
+        assertThrows(InvalidBackup::class.java) { readBackup(invalid.toString().byteInputStream()) }
+        assertEquals(legacy.snapshot, database.habits().snapshot())
     }
 
     private fun withDatabase(block: suspend (HabitDatabase) -> Unit) = runBlocking {

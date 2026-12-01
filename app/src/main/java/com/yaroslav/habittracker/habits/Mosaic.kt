@@ -30,8 +30,8 @@ internal fun Mosaic(
     highlightNext: Boolean = false,
     emphasizeLast: Boolean = false,
     onMarkToday: (() -> Unit)? = null,
+    layout: MosaicLayout = mosaicLayout(completedDays),
 ) {
-    val layout = mosaicLayout(completedDays)
     val colors = MaterialTheme.colorScheme
 
     BoxWithConstraints(modifier.aspectRatio(1f)) {
@@ -48,6 +48,7 @@ internal fun Mosaic(
             for (row in 0 until layout.side) {
                 for (column in 0 until layout.side) {
                     val day = layout.dayAt(row, column)
+                    if (day == 0L) continue
                     val filled = day <= completedDays
                     val current = highlightNext && day == next
                     val origin = Offset(column * step + gap / 2, row * step + gap / 2)

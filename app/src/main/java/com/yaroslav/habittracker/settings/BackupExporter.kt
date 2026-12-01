@@ -2,6 +2,7 @@ package com.yaroslav.habittracker.settings
 
 import android.content.ContentResolver
 import android.net.Uri
+import com.yaroslav.habittracker.habits.DEFAULT_MOSAIC_TEMPLATE
 import com.yaroslav.habittracker.habits.HabitDao
 import com.yaroslav.habittracker.habits.HabitSnapshot
 import com.yaroslav.habittracker.habits.INITIAL_MOSAIC_SIDE
@@ -33,6 +34,7 @@ internal fun HabitSnapshot.toBackupDocument(): String {
             put("targetMinutes", habit.targetMinutes ?: JSONObject.NULL)
             put("archived", habit.archived)
             put("weeklyGoal", habit.weeklyGoal ?: JSONObject.NULL)
+            put("mosaicTemplate", habit.mosaicPattern.id)
         })
     }
 
@@ -125,7 +127,7 @@ internal fun HabitSnapshot.toBackupDocument(): String {
     return JSONObject().apply {
         put("formatVersion", BACKUP_FORMAT)
         put("mosaic", JSONObject().apply {
-            put("template", "growing_square")
+            put("template", DEFAULT_MOSAIC_TEMPLATE)
             put("initialSide", INITIAL_MOSAIC_SIDE)
         })
         put("habits", habitEntries)

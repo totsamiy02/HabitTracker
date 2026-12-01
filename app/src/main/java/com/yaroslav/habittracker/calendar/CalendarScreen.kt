@@ -463,6 +463,7 @@ private fun SectionTitle(title: Int) {
 
 @Composable
 private fun CalendarProgressCard(progress: HabitProgress) {
+    val layout = progress.mosaicLayout()
     Panel(Modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth().padding(14.dp),
@@ -476,13 +477,18 @@ private fun CalendarProgressCard(progress: HabitProgress) {
                     stringResource(
                         R.string.mosaic_progress,
                         progress.completedDays,
-                        mosaicLayout(progress.completedDays).capacity,
+                        layout.capacity,
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Mosaic(progress.completedDays, Modifier.size(54.dp), emphasizeLast = progress.completedToday)
+            Mosaic(
+                progress.completedDays,
+                Modifier.size(54.dp),
+                emphasizeLast = progress.completedToday,
+                layout = layout,
+            )
         }
     }
 }

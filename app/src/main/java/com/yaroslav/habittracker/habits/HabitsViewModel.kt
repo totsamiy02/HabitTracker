@@ -30,6 +30,7 @@ internal sealed interface Screen {
     data object Home : Screen
     data class HabitEditor(val id: Long? = null) : Screen
     data class HabitDetails(val id: Long) : Screen
+    data class MosaicPicker(val id: Long) : Screen
     data class History(val id: Long) : Screen
     data class EditTime(val habitId: Long, val sessionId: String? = null) : Screen
     data object AllHabits : Screen
@@ -111,6 +112,14 @@ internal class HabitsViewModel(application: Application) : AndroidViewModel(appl
         saved()
     }
 
+    fun setMosaicTemplate(id: Long, template: MosaicTemplate) = write(R.string.habit_save_error) {
+        check(dao.setMosaicTemplate(id, template.id) == 1)
+        if (screen == Screen.MosaicPicker(id)) {
+            goBack()
+            showNotice(R.string.mosaic_saved)
+        }
+    }
+
     fun goBack() {
         if (stack.size > 1) stack = stack.dropLast(1)
     }
@@ -148,7 +157,12 @@ internal class HabitsViewModel(application: Application) : AndroidViewModel(appl
                             if (duration >= oldGoal * 60_000L) dao.mark(HabitCompletion(id, day))
                         }
                     }
-                    dao.update(habit.copy(weeklyGoal = previous.habit.weeklyGoal))
+                    dao.update(previous.habit.copy(
+                        name = habit.name,
+                        description = habit.description,
+                        weekdays = habit.weekdays,
+                        targetMinutes = habit.targetMinutes,
+                    ))
                 }
                 if (screen == editor) goBack()
             }

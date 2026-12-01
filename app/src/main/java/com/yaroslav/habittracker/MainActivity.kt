@@ -42,6 +42,7 @@ import com.yaroslav.habittracker.habits.BulkMarkScreen
 import com.yaroslav.habittracker.habits.HabitActions
 import com.yaroslav.habittracker.habits.HabitDetailsScreen
 import com.yaroslav.habittracker.habits.HabitEditorScreen
+import com.yaroslav.habittracker.habits.MosaicPickerScreen
 import com.yaroslav.habittracker.habits.HabitProgress
 import com.yaroslav.habittracker.habits.HabitsState
 import com.yaroslav.habittracker.habits.HabitsViewModel
@@ -193,6 +194,7 @@ private fun HabitTrackerApp(
                 Screen.Home -> null
                 is Screen.HabitEditor -> if (screen.id == null) R.string.new_habit else R.string.edit_habit
                 is Screen.HabitDetails -> R.string.habit
+                is Screen.MosaicPicker -> R.string.mosaic_picker
                 is Screen.History -> R.string.habit_history
                 is Screen.EditTime -> if (screen.sessionId == null) R.string.add_time else R.string.edit_time
                 Screen.AllHabits -> R.string.all_habits
@@ -325,12 +327,18 @@ private fun HabitTrackerApp(
                         writing = habits.writing,
                         restore = { habits.setArchived(screen.id, false) },
                         saveWeekly = { goal, saved -> habits.setWeeklyGoal(screen.id, goal, saved) },
+                        changeMosaic = { habits.open(Screen.MosaicPicker(screen.id)) },
                         markToday = { habits.markToday(screen.id) },
                         undoToday = { habits.setMark(screen.id, LocalDate.now(), complete = false) },
                         openTimer = { openTimer(screen.id) },
                         addTime = { habits.open(Screen.EditTime(screen.id)) },
                         history = { habits.open(Screen.History(screen.id)) },
                     )
+                }
+                is Screen.MosaicPicker -> WhenHabitLoaded(dailyState, screen.id, habits) { _, progress ->
+                    MosaicPickerScreen(progress, habits.writing) { template ->
+                        habits.setMosaicTemplate(screen.id, template)
+                    }
                 }
                 is Screen.History -> WhenHabitLoaded(dailyState, screen.id, habits) { date, progress ->
                     HistoryScreen(progress, date, habits.writing,

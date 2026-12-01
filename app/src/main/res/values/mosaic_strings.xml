@@ -1,0 +1,26 @@
+<resources>
+    <string name="mosaic_picker">Рисунок мозаики</string>
+    <string name="mosaic_change">Сменить рисунок</string>
+    <string name="mosaic_save">Сохранить рисунок</string>
+    <string name="mosaic_saved">Рисунок сохранён</string>
+    <string name="mosaic_preview">Предпросмотр</string>
+    <string name="mosaic_gallery">Готовые рисунки</string>
+    <string name="mosaic_current">Текущий</string>
+    <string name="mosaic_starts_at">От %1$d клеток</string>
+    <string name="mosaic_grid_size">Сетка %1$d × %2$d</string>
+    <string name="mosaic_square">Квадрат</string>
+    <string name="mosaic_heart">Сердце</string>
+    <string name="mosaic_star">Звезда</string>
+    <string name="mosaic_moon">Луна</string>
+    <string name="mosaic_fir">Ёлка</string>
+    <string name="mosaic_mountains">Горы</string>
+    <string name="mosaic_flower">Цветок</string>
+    <string name="mosaic_rocket">Ракета</string>
+    <string name="mosaic_history_preserved">%1$s · История сохранится</string>
+    <plurals name="mosaic_completed_days">
+        <item quantity="one">%1$d выполненный день</item>
+        <item quantity="few">%1$d выполненных дня</item>
+        <item quantity="many">%1$d выполненных дней</item>
+        <item quantity="other">%1$d выполненных дней</item>
+    </plurals>
+</resources>

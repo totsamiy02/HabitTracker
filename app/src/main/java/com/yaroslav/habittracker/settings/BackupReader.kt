@@ -9,10 +9,12 @@ import com.yaroslav.habittracker.calendar.CALENDAR_YEARS
 import com.yaroslav.habittracker.calendar.DayPlan
 import com.yaroslav.habittracker.calendar.PLAN_TITLE_LIMIT
 import com.yaroslav.habittracker.habits.ALL_WEEKDAYS
+import com.yaroslav.habittracker.habits.DEFAULT_MOSAIC_TEMPLATE
 import com.yaroslav.habittracker.habits.Habit
 import com.yaroslav.habittracker.habits.HabitCompletion
 import com.yaroslav.habittracker.habits.HabitSnapshot
 import com.yaroslav.habittracker.habits.INITIAL_MOSAIC_SIDE
+import com.yaroslav.habittracker.habits.MosaicTemplate
 import com.yaroslav.habittracker.planning.MAX_PLAN_MINUTES
 import com.yaroslav.habittracker.planning.PlanSkip
 import com.yaroslav.habittracker.planning.REMINDER_OFFSETS
@@ -37,7 +39,7 @@ import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal const val BACKUP_FORMAT = 8
+internal const val BACKUP_FORMAT = 9
 private const val MAX_BACKUP_BYTES = 8L * 1024 * 1024
 private const val MAX_JSON_DEPTH = 16
 
@@ -76,7 +78,7 @@ internal fun readBackup(input: InputStream): BackupPayload {
     if (version !in 1L..BACKUP_FORMAT.toLong()) throw UnsupportedBackup()
 
     val mosaic = root.required("mosaic").objectValue()
-    verify(mosaic.string("template") == "growing_square")
+    verify(mosaic.string("template") == DEFAULT_MOSAIC_TEMPLATE)
     verify(mosaic.number("initialSide") == INITIAL_MOSAIC_SIDE.toLong())
 
     val habits = root.objects("habits").map { habit ->
@@ -88,6 +90,12 @@ internal fun readBackup(input: InputStream): BackupPayload {
             targetMinutes = if (version >= 2L) habit.optionalInt("targetMinutes", 1..MAX_SESSION_MINUTES) else null,
             archived = version >= 7L && habit.flag("archived"),
             weeklyGoal = if (version >= 7L) habit.required("weeklyGoal")?.asNumber()?.checkedInt(1..7) else null,
+            mosaicTemplate = if (version >= 9L) {
+                val template = MosaicTemplate.fromId(habit.string("mosaicTemplate")) ?: throw InvalidBackup()
+                template.id
+            } else {
+                DEFAULT_MOSAIC_TEMPLATE
+            },
         )
     }
     val habitIds = unique(habits.map(Habit::id))

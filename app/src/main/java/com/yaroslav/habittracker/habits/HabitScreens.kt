@@ -17,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -93,6 +94,7 @@ internal fun FirstHabitCard(create: () -> Unit) {
 
 @Composable
 private fun HabitCard(progress: HabitProgress, open: () -> Unit) {
+    val layout = progress.mosaicLayout()
     Panel(Modifier.fillMaxWidth(), onClick = open) {
         Row(
             Modifier.fillMaxWidth().padding(18.dp),
@@ -109,12 +111,12 @@ private fun HabitCard(progress: HabitProgress, open: () -> Unit) {
                     WeeklyGoalLabel(progress)
                 }
                 Text(
-                    stringResource(R.string.mosaic_progress, progress.completedDays, mosaicLayout(progress.completedDays).capacity),
+                    stringResource(R.string.mosaic_progress, progress.completedDays, layout.capacity),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Mosaic(progress.completedDays, Modifier.size(60.dp))
+            Mosaic(progress.completedDays, Modifier.size(60.dp), layout = layout)
             AppIcon(R.drawable.ic_next, Modifier.size(18.dp))
         }
     }
@@ -161,7 +163,7 @@ internal fun BulkMarkScreen(state: HabitsState.Loaded, writing: Boolean, save: (
                     Column {
                         Text(progress.habit.name, fontWeight = FontWeight.SemiBold)
                         Text(stringResource(R.string.mosaic_progress, progress.completedDays,
-                            mosaicLayout(progress.completedDays).capacity), style = MaterialTheme.typography.bodySmall)
+                            progress.mosaicLayout().capacity), style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -179,13 +181,14 @@ internal fun HabitDetailsScreen(
     writing: Boolean,
     restore: () -> Unit,
     saveWeekly: (Int?, () -> Unit) -> Unit,
+    changeMosaic: () -> Unit,
     markToday: () -> Unit,
     undoToday: () -> Unit,
     openTimer: () -> Unit,
     addTime: () -> Unit,
     history: () -> Unit,
 ) {
-    val layout = mosaicLayout(progress.completedDays)
+    val layout = progress.mosaicLayout()
     val timed = progress.habit.targetMinutes != null
     val archived = progress.habit.archived
 
@@ -215,16 +218,44 @@ internal fun HabitDetailsScreen(
         Panel(Modifier.fillMaxWidth()) {
             Column(
                 Modifier.fillMaxWidth().padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.mosaic), Modifier.weight(1f),
-                        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(12.dp)) {
-                        Text(stringResource(R.string.mosaic_progress, progress.completedDays, layout.capacity),
-                            Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            stringResource(R.string.mosaic),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            stringResource(progress.habit.mosaicPattern.title),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
+                    if (!archived) {
+                        TextButton(onClick = changeMosaic, enabled = !writing) {
+                            Text(stringResource(R.string.mosaic_change))
+                        }
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        stringResource(R.string.mosaic_grid_size, layout.side, layout.side),
+                        Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        stringResource(R.string.mosaic_progress, progress.completedDays, layout.capacity),
+                        fontWeight = FontWeight.SemiBold,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                 }
                 Mosaic(
                     completedDays = progress.completedDays,
@@ -232,6 +263,7 @@ internal fun HabitDetailsScreen(
                     highlightNext = !archived && !timed && !progress.completedToday && layout.capacity > progress.completedDays,
                     emphasizeLast = !archived && progress.completedToday,
                     onMarkToday = if (archived || writing || timed || progress.completedToday) null else markToday,
+                    layout = layout,
                 )
             }
         }

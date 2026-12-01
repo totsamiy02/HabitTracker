@@ -259,6 +259,45 @@ class CalendarMigrationTest {
         Unit
     }
 
+    @Test
+    fun versionEightHabitsKeepAllMarksAndCanChangeMosaics() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "mosaic-migration-${UUID.randomUUID()}.db"
+        val firstDay = 20_000L
+        val lastDay = firstDay + 199
+        try {
+            context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { old ->
+                createSchema(old, readSchema(8), 8)
+                old.execSQL("INSERT INTO habits (id, name, description, weeklyGoal) VALUES (9, 'Reading', '', 3)")
+                for (day in firstDay..lastDay) {
+                    old.execSQL("INSERT INTO habit_completions (habitId, day) VALUES (9, ?)", arrayOf(day))
+                }
+            }
+            val database = Room.databaseBuilder(context, HabitDatabase::class.java, name).build()
+            try {
+                val dao = database.habits()
+                val original = checkNotNull(dao.record(9))
+                assertEquals(MosaicTemplate.Square.id, original.habit.mosaicTemplate)
+                assertEquals(200, original.progress(lastDay).completedDays)
+                assertEquals(3, original.habit.weeklyGoal)
+
+                assertEquals(1, dao.setMosaicTemplate(9, MosaicTemplate.Heart.id))
+                assertEquals(1, dao.setArchived(9, true))
+                assertEquals(0, dao.setMosaicTemplate(9, MosaicTemplate.Fir.id))
+                assertEquals(1, dao.setArchived(9, false))
+                val changed = checkNotNull(dao.record(9))
+                assertEquals(MosaicTemplate.Heart.id, changed.habit.mosaicTemplate)
+                assertEquals(original.marks, changed.marks)
+                assertEquals(243L, changed.progress(lastDay).mosaicLayout().capacity)
+            } finally {
+                database.close()
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+        Unit
+    }
+
     private fun readSchema(version: Int): JSONObject {
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
         val schemaPath = "com.yaroslav.habittracker.habits.HabitDatabase/$version.json"
