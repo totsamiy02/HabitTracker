@@ -32,7 +32,17 @@ internal class WorkRepository(private val database: HabitDatabase) {
         }
     }
 
+    suspend fun setReminder(shift: WorkShift, minutes: Int?) = database.withTransaction {
+        val setting = shift.reminderSetting(minutes ?: SHIFT_REMINDER_LEADS.first())
+        require(setting.isValid())
+        val current = checkNotNull(dao.schedule().forReminder(setting))
+        check(current.actual == null)
+        if (minutes == null) dao.removeReminder(setting.cycle, setting.key) else dao.putReminder(setting)
+    }
+
     suspend fun delete(shift: WorkShift) = database.withTransaction {
+        val reminder = shift.reminderSetting(SHIFT_REMINDER_LEADS.first())
+        dao.removeReminder(reminder.cycle, reminder.key)
         if (shift.cycleDay == null) {
             dao.deleteShift(shift)
         } else {

@@ -31,6 +31,11 @@ internal sealed interface Screen {
     data class HabitEditor(val id: Long? = null) : Screen
     data class HabitDetails(val id: Long) : Screen
     data class MosaicPicker(val id: Long) : Screen
+    data class HabitReminder(val id: Long) : Screen
+    data class TaskDetails(val id: Long) : Screen
+    data class TaskEditor(val id: Long? = null, val projectId: Long? = null) : Screen
+    data object TaskProjects : Screen
+    data class TaskProject(val id: Long) : Screen
     data class History(val id: Long) : Screen
     data class EditTime(val habitId: Long, val sessionId: String? = null) : Screen
     data object AllHabits : Screen
@@ -118,6 +123,12 @@ internal class HabitsViewModel(application: Application) : AndroidViewModel(appl
             goBack()
             showNotice(R.string.mosaic_saved)
         }
+    }
+
+    fun setReminder(id: Long, minute: Int?) = write(R.string.habit_save_error) {
+        require(minute == null || minute in 0..1439)
+        check(dao.setReminder(id, minute) == 1)
+        if (screen == Screen.HabitReminder(id)) goBack()
     }
 
     fun goBack() {
@@ -226,6 +237,7 @@ internal class HabitsViewModel(application: Application) : AndroidViewModel(appl
         viewModelScope.launch {
             try {
                 task()
+                app.refreshReminders()
             } catch (exception: CancellationException) {
                 throw exception
             } catch (_: Exception) {

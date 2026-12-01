@@ -61,6 +61,8 @@ import com.yaroslav.habittracker.ui.AppIcon
 import com.yaroslav.habittracker.ui.Panel
 import com.yaroslav.habittracker.ui.ScreenContent
 import com.yaroslav.habittracker.work.ReportMode
+import com.yaroslav.habittracker.planning.ShiftReminderDialog
+import com.yaroslav.habittracker.work.reminderSetting
 import com.yaroslav.habittracker.work.ShiftCard
 import com.yaroslav.habittracker.work.WorkCycleSheet
 import com.yaroslav.habittracker.work.ShiftEditorSheet
@@ -130,6 +132,9 @@ internal fun CalendarScreen(
     }
     val shifts = (visibleShifts as? WorkLoad.Ready)?.value.orEmpty()
     val templates by work.templates.collectAsStateWithLifecycle()
+    val reminderState by work.shiftReminders.collectAsStateWithLifecycle()
+    val reminderChoices = (reminderState as? WorkLoad.Ready)?.value.orEmpty()
+    var reminderShiftId by rememberSaveable { mutableStateOf<Long?>(null) }
     var filter by rememberSaveable { mutableStateOf(CalendarFilter.All) }
     var shiftEditorId by rememberSaveable { mutableStateOf<Long?>(null) }
     var addShift by rememberSaveable { mutableStateOf(false) }
@@ -249,6 +254,13 @@ internal fun CalendarScreen(
                                     else cycleScopeId = shift.id
                                 },
                                 worked = { editShift(shift.id, worked = true) },
+                                reminder = {
+                                    work.beginEdit()
+                                    reminderShiftId = shift.id
+                                }.takeIf { reminderState is WorkLoad.Ready },
+                                reminderMinutes = shift.reminderSetting(15).let { reference ->
+                                    reminderChoices.firstOrNull { it.cycle == reference.cycle && it.key == reference.key }?.minutesBefore
+                                },
                             )
                         }
                     }
@@ -276,6 +288,13 @@ internal fun CalendarScreen(
         }
     }
 
+    shifts.firstOrNull { it.id == reminderShiftId }?.let { shift ->
+        val reference = shift.reminderSetting(15)
+        val current = reminderChoices.firstOrNull { it.cycle == reference.cycle && it.key == reference.key }
+        ShiftReminderDialog(shift, current?.minutesBefore, work.writing, work.failed,
+            dismiss = { reminderShiftId = null },
+        ) { minutes -> work.setReminder(shift, minutes) { reminderShiftId = null } }
+    }
     if (reportOpen) {
         WorkReportSheet(
             model = work,

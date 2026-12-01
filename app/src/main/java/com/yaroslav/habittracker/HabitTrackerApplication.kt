@@ -21,14 +21,14 @@ class HabitTrackerApplication : Application() {
     internal val reminders by lazy { ReminderScheduler(this, database) }
     private val reminderScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    internal fun refreshReminders() {
+    internal fun refreshReminders(reset: Boolean = false) {
         reminderScope.launch {
             try {
-                reminders.refresh()
+                reminders.refresh(reset)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
-                android.util.Log.w("HabitTracker", "Could not schedule plan reminders", error)
+                android.util.Log.w("HabitTracker", "Could not schedule reminders", error)
             }
         }
     }

@@ -50,7 +50,11 @@ import com.yaroslav.habittracker.habits.HistoryScreen
 import com.yaroslav.habittracker.habits.ManualTimeScreen
 import com.yaroslav.habittracker.habits.Screen
 import com.yaroslav.habittracker.habits.Tab
+import com.yaroslav.habittracker.planning.EntryKind
+import com.yaroslav.habittracker.planning.HabitReminderScreen
 import com.yaroslav.habittracker.planning.OPEN_PLAN_CALENDAR
+import com.yaroslav.habittracker.planning.OPEN_ENTRY_REMINDER
+import com.yaroslav.habittracker.planning.entryReminder
 import com.yaroslav.habittracker.planning.WeekScreen
 import com.yaroslav.habittracker.planning.WeekViewModel
 import com.yaroslav.habittracker.planning.reminderDate
@@ -60,6 +64,11 @@ import com.yaroslav.habittracker.settings.RestoreViewModel
 import com.yaroslav.habittracker.settings.SettingsScreen
 import com.yaroslav.habittracker.settings.SettingsViewModel
 import com.yaroslav.habittracker.settings.UpdateScreen
+import com.yaroslav.habittracker.tasks.TaskDetailsScreen
+import com.yaroslav.habittracker.tasks.TaskEditorScreen
+import com.yaroslav.habittracker.tasks.TaskLoaded
+import com.yaroslav.habittracker.tasks.TaskProjectScreen
+import com.yaroslav.habittracker.tasks.TaskProjectsScreen
 import com.yaroslav.habittracker.tasks.TaskScreen
 import com.yaroslav.habittracker.tasks.TaskViewModel
 import com.yaroslav.habittracker.timer.ActiveTimerBar
@@ -128,6 +137,27 @@ class MainActivity : ComponentActivity() {
 
     private fun routeNotification(intent: Intent?) {
         val action = intent?.action ?: return
+        if (action == OPEN_ENTRY_REMINDER) {
+            val ref = intent.entryReminder() ?: return
+            when (ref.kind) {
+                EntryKind.Habit -> {
+                    habits.selectTab(Tab.Today)
+                    habits.open(Screen.HabitDetails(ref.itemId))
+                }
+                EntryKind.Task -> {
+                    tasks.showInbox = false
+                    habits.selectTab(Tab.Tasks)
+                    habits.open(Screen.TaskDetails(ref.itemId))
+                }
+                EntryKind.Shift -> {
+                    work.todayTarget = ref.date
+                    calendar.select(ref.date)
+                    habits.selectTab(Tab.Calendar)
+                }
+            }
+            intent.action = null
+            return
+        }
         if (action == OPEN_PLAN_CALENDAR) {
             val date = intent.reminderDate() ?: return
             calendar.select(date)
@@ -195,6 +225,11 @@ private fun HabitTrackerApp(
                 is Screen.HabitEditor -> if (screen.id == null) R.string.new_habit else R.string.edit_habit
                 is Screen.HabitDetails -> R.string.habit
                 is Screen.MosaicPicker -> R.string.mosaic_picker
+                is Screen.HabitReminder -> R.string.reminders_title
+                is Screen.TaskDetails -> R.string.task_detail_title
+                is Screen.TaskEditor -> if (screen.id == null) R.string.task_new else R.string.task_edit
+                is Screen.TaskProject -> R.string.task_project
+                Screen.TaskProjects -> R.string.task_projects
                 is Screen.History -> R.string.habit_history
                 is Screen.EditTime -> if (screen.sessionId == null) R.string.add_time else R.string.edit_time
                 Screen.AllHabits -> R.string.all_habits
@@ -298,7 +333,12 @@ private fun HabitTrackerApp(
                     }
                     Tab.Tasks -> {
                         val taskState by tasks.tasks.collectAsStateWithLifecycle()
-                        TaskScreen(tasks, taskState, timerBar, (dailyState as? HabitsState.Loaded)?.date ?: LocalDate.now())
+                        TaskScreen(
+                            tasks, taskState, timerBar, (dailyState as? HabitsState.Loaded)?.date ?: LocalDate.now(),
+                            openTask = { tasks.clearError(); habits.open(Screen.TaskDetails(it)) },
+                            openProjects = { tasks.clearError(); habits.open(Screen.TaskProjects) },
+                            create = { tasks.clearError(); habits.open(Screen.TaskEditor()) },
+                        )
                     }
                     Tab.Settings -> SettingsScreen(
                         openUpdates = { habits.open(Screen.Updates) },
@@ -328,12 +368,49 @@ private fun HabitTrackerApp(
                         restore = { habits.setArchived(screen.id, false) },
                         saveWeekly = { goal, saved -> habits.setWeeklyGoal(screen.id, goal, saved) },
                         changeMosaic = { habits.open(Screen.MosaicPicker(screen.id)) },
+                        changeReminder = { habits.open(Screen.HabitReminder(screen.id)) },
                         markToday = { habits.markToday(screen.id) },
                         undoToday = { habits.setMark(screen.id, LocalDate.now(), complete = false) },
                         openTimer = { openTimer(screen.id) },
                         addTime = { habits.open(Screen.EditTime(screen.id)) },
                         history = { habits.open(Screen.History(screen.id)) },
                     )
+                }
+                is Screen.HabitReminder -> WhenHabitLoaded(dailyState, screen.id, habits) { _, progress ->
+                    HabitReminderScreen(progress.habit, habits.writing) { habits.setReminder(screen.id, it) }
+                }
+                is Screen.TaskDetails, is Screen.TaskEditor, is Screen.TaskProject, Screen.TaskProjects -> {
+                    val taskState by tasks.tasks.collectAsStateWithLifecycle()
+                    val today = (dailyState as? HabitsState.Loaded)?.date ?: LocalDate.now()
+                    TaskLoaded(taskState, tasks) { loaded ->
+                        when (screen) {
+                            is Screen.TaskDetails -> {
+                                val record = loaded.records.firstOrNull { it.task.id == screen.id }
+                                if (record == null) ErrorScreen(R.string.task_missing, habits::goBack)
+                                else TaskDetailsScreen(record, loaded, tasks, today) {
+                                    tasks.clearError()
+                                    habits.open(Screen.TaskEditor(id = screen.id))
+                                }
+                            }
+                            is Screen.TaskEditor -> {
+                                val record = loaded.records.firstOrNull { it.task.id == screen.id }
+                                if (screen.id != null && record == null) ErrorScreen(R.string.task_missing, habits::goBack)
+                                else TaskEditorScreen(record, screen.projectId, loaded.projects, tasks, today, habits::goBack)
+                            }
+                            Screen.TaskProjects -> TaskProjectsScreen(loaded, tasks) {
+                                habits.open(Screen.TaskProject(it))
+                            }
+                            is Screen.TaskProject -> {
+                                val project = loaded.projects.firstOrNull { it.id == screen.id }
+                                if (project == null) ErrorScreen(R.string.task_project_missing, habits::goBack)
+                                else TaskProjectScreen(project, loaded, tasks, today,
+                                    openTask = { tasks.clearError(); habits.open(Screen.TaskDetails(it)) },
+                                    create = { tasks.clearError(); habits.open(Screen.TaskEditor(projectId = screen.id)) },
+                                )
+                            }
+                            else -> Unit
+                        }
+                    }
                 }
                 is Screen.MosaicPicker -> WhenHabitLoaded(dailyState, screen.id, habits) { _, progress ->
                     MosaicPickerScreen(progress, habits.writing) { template ->

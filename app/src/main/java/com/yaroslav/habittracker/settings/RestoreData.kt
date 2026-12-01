@@ -11,6 +11,9 @@ import com.yaroslav.habittracker.habits.HabitDatabase
 import com.yaroslav.habittracker.habits.HabitSnapshot
 import com.yaroslav.habittracker.planning.PlanSkip
 import com.yaroslav.habittracker.tasks.ChecklistTask
+import com.yaroslav.habittracker.tasks.TaskProject
+import com.yaroslav.habittracker.tasks.TaskStep
+import com.yaroslav.habittracker.work.ShiftReminder
 import com.yaroslav.habittracker.timer.FocusSession
 import com.yaroslav.habittracker.timer.SessionHabit
 import com.yaroslav.habittracker.work.ShiftTemplate
@@ -28,15 +31,19 @@ internal data class BackupCounts(
     val cycles: Int = 0,
     val shiftSkips: Int = 0,
     val archivedHabits: Int = 0,
+    val projects: Int = 0,
+    val steps: Int = 0,
+    val reminders: Int = 0,
 ) {
-    val hasRecords: Boolean get() = habits + marks + sessions + plans + tasks + shifts + templates + cycles + shiftSkips > 0
+    val hasRecords: Boolean get() = habits + marks + sessions + plans + tasks + shifts + templates + cycles + shiftSkips + projects + steps + reminders > 0
 }
 
 internal fun HabitSnapshot.counts() =
     BackupCounts(
         habits.size, completions.size, sessions.size, plans.size, tasks.size,
         shifts.count { !it.cancelled }, templates.size, cycles.size, shifts.count { it.cancelled },
-        habits.count { it.archived },
+        habits.count { it.archived }, projects.size, steps.size,
+        habits.count { it.reminderMinute != null } + tasks.count { it.reminder != null } + shiftReminders.size,
     )
 
 @Dao
@@ -53,7 +60,12 @@ internal interface RestoreDao {
             (SELECT count(*) FROM work_shifts WHERE cancelled = 0) AS shifts,
             (SELECT count(*) FROM shift_templates) AS templates,
             (SELECT count(*) FROM work_cycles) AS cycles,
-            (SELECT count(*) FROM work_shifts WHERE cancelled = 1) AS shiftSkips
+            (SELECT count(*) FROM work_shifts WHERE cancelled = 1) AS shiftSkips,
+            (SELECT count(*) FROM task_projects) AS projects,
+            (SELECT count(*) FROM task_steps) AS steps,
+            ((SELECT count(*) FROM habits WHERE reminderMinute IS NOT NULL) +
+                (SELECT count(*) FROM tasks WHERE reminder_day IS NOT NULL) +
+                (SELECT count(*) FROM shift_reminders)) AS reminders
         """,
     )
     suspend fun counts(): BackupCounts
@@ -69,6 +81,15 @@ internal interface RestoreDao {
 
     @Query("DELETE FROM tasks")
     suspend fun clearTasks()
+
+    @Query("DELETE FROM task_projects")
+    suspend fun clearProjects()
+
+    @Query("DELETE FROM shift_reminders")
+    suspend fun clearShiftReminders()
+
+    @Query("DELETE FROM reminder_snoozes")
+    suspend fun clearSnoozes()
 
     @Query("DELETE FROM work_shifts")
     suspend fun clearShifts()
@@ -104,6 +125,15 @@ internal interface RestoreDao {
     suspend fun insertTasks(items: List<ChecklistTask>)
 
     @Insert
+    suspend fun insertProjects(items: List<TaskProject>)
+
+    @Insert
+    suspend fun insertSteps(items: List<TaskStep>)
+
+    @Insert
+    suspend fun insertShiftReminders(items: List<ShiftReminder>)
+
+    @Insert
     suspend fun insertShifts(items: List<WorkShift>)
 
     @Insert
@@ -130,6 +160,9 @@ internal class RestoreRepository(private val database: HabitDatabase) {
         dao.clearPlans()
         dao.clearHabits()
         dao.clearTasks()
+        dao.clearProjects()
+        dao.clearShiftReminders()
+        dao.clearSnoozes()
         dao.clearShifts()
         dao.clearTemplates()
         dao.clearCycles()
@@ -139,7 +172,10 @@ internal class RestoreRepository(private val database: HabitDatabase) {
         dao.insertSkips(snapshot.skips)
         dao.insertSessions(snapshot.sessions)
         dao.insertLinks(snapshot.links)
+        dao.insertProjects(snapshot.projects)
         dao.insertTasks(snapshot.tasks)
+        dao.insertSteps(snapshot.steps)
+        dao.insertShiftReminders(snapshot.shiftReminders)
         dao.insertShifts(snapshot.shifts)
         dao.insertTemplates(snapshot.templates)
         dao.insertCycles(snapshot.cycles)

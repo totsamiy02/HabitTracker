@@ -14,6 +14,11 @@ import com.yaroslav.habittracker.habits.mosaicLayout
 import com.yaroslav.habittracker.planning.PlanSkip
 import com.yaroslav.habittracker.planning.WORKDAYS
 import com.yaroslav.habittracker.tasks.ChecklistTask
+import com.yaroslav.habittracker.tasks.TaskProject
+import com.yaroslav.habittracker.tasks.TaskReminder
+import com.yaroslav.habittracker.tasks.TaskRepeat
+import com.yaroslav.habittracker.tasks.TaskStep
+import com.yaroslav.habittracker.work.ShiftReminder
 import com.yaroslav.habittracker.timer.FocusSession
 import com.yaroslav.habittracker.timer.SessionHabit
 import com.yaroslav.habittracker.timer.TimerMoment
@@ -284,6 +289,44 @@ class RestoreRepositoryTest {
         invalid.getJSONArray("habits").getJSONObject(0).put("mosaicTemplate", "unknown")
         assertThrows(InvalidBackup::class.java) { readBackup(invalid.toString().byteInputStream()) }
         assertEquals(legacy.snapshot, database.habits().snapshot())
+    }
+
+    @Test
+    fun projectsStepsRepeatsAndAllReminderTypesRoundTrip() = withDatabase { database ->
+        val repository = RestoreRepository(database)
+        val saved = snapshot.tasks.single()
+        val project = TaskProject(1, "Личное")
+        val schedule = TaskRepeat(2, 1, 7)
+        val settings = snapshot.copy(
+            habits = snapshot.habits.map { it.copy(reminderMinute = 1_260) },
+            tasks = listOf(
+                saved.copy(plannedDay = day, completedDay = day, projectId = project.id,
+                    repeat = schedule, reminder = TaskReminder(day, 1_200), nextId = 5, touched = true),
+                saved.copy(id = 5, plannedDay = day + 7, deadlineDay = day + 9, done = false,
+                    projectId = project.id, repeat = schedule, reminder = TaskReminder(day + 7, 1_200)),
+            ),
+            projects = listOf(project),
+            steps = listOf(TaskStep(saved.id, 0, "Открыть файл", true), TaskStep(5, 0, "Открыть файл")),
+            shiftReminders = listOf(ShiftReminder(false, shift.id, 30)),
+        )
+        val document = settings.toBackupDocument()
+        val decoded = readBackup(document.byteInputStream())
+        assertEquals(BACKUP_FORMAT, decoded.version)
+        assertEquals(RestoreResult.Applied, repository.replace(decoded.snapshot, repository.counts()))
+        assertEquals(settings, database.habits().snapshot())
+
+        val oldFormat = JSONObject(snapshot.toBackupDocument()).apply {
+            put("formatVersion", 9)
+            remove("taskProjects")
+            remove("taskSteps")
+            remove("shiftReminders")
+        }
+        assertEquals(snapshot, readBackup(oldFormat.toString().byteInputStream()).snapshot)
+
+        val bad = JSONObject(document)
+        bad.getJSONArray("tasks").getJSONObject(0).put("projectId", 99)
+        assertThrows(InvalidBackup::class.java) { readBackup(bad.toString().byteInputStream()) }
+        assertEquals(settings, database.habits().snapshot())
     }
 
     private fun withDatabase(block: suspend (HabitDatabase) -> Unit) = runBlocking {

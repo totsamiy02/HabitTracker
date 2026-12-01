@@ -69,7 +69,7 @@ internal class RestoreViewModel(application: Application) : AndroidViewModel(app
                 val snapshot = preview.selected.payload.snapshot
                 when (val outcome = repository.replace(snapshot, preview.current)) {
                     RestoreResult.Applied -> {
-                        app.refreshReminders()
+                        app.refreshReminders(reset = true)
                         RestoreState.Saved(snapshot.counts())
                     }
                     RestoreResult.RunningTimer -> preview.copy(message = R.string.restore_timer)

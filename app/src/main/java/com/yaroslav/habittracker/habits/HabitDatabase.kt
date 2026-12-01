@@ -22,12 +22,17 @@ import com.yaroslav.habittracker.calendar.CalendarDao
 import com.yaroslav.habittracker.calendar.DayPlan
 import com.yaroslav.habittracker.planning.PlanSkip
 import com.yaroslav.habittracker.settings.RestoreDao
+import com.yaroslav.habittracker.planning.ReminderSnooze
+import com.yaroslav.habittracker.planning.ReminderSnoozeDao
 import com.yaroslav.habittracker.tasks.ChecklistTask
 import com.yaroslav.habittracker.tasks.TaskDao
+import com.yaroslav.habittracker.tasks.TaskProject
+import com.yaroslav.habittracker.tasks.TaskStep
 import com.yaroslav.habittracker.timer.ActiveTimer
 import com.yaroslav.habittracker.timer.FocusSession
 import com.yaroslav.habittracker.timer.SessionHabit
 import com.yaroslav.habittracker.timer.TimerDao
+import com.yaroslav.habittracker.work.ShiftReminder
 import com.yaroslav.habittracker.work.ShiftTemplate
 import com.yaroslav.habittracker.work.WorkCycle
 import com.yaroslav.habittracker.work.WorkDao
@@ -52,6 +57,7 @@ data class Habit(
     val weeklyGoal: Int? = null,
     @ColumnInfo(defaultValue = "'$DEFAULT_MOSAIC_TEMPLATE'")
     val mosaicTemplate: String = DEFAULT_MOSAIC_TEMPLATE,
+    val reminderMinute: Int? = null,
 ) {
     internal val mosaicPattern: MosaicTemplate
         get() = MosaicTemplate.fromId(mosaicTemplate) ?: MosaicTemplate.Square
@@ -142,6 +148,9 @@ data class HabitSnapshot(
     val shifts: List<WorkShift> = emptyList(),
     val templates: List<ShiftTemplate> = emptyList(),
     val cycles: List<WorkCycle> = emptyList(),
+    val projects: List<TaskProject> = emptyList(),
+    val steps: List<TaskStep> = emptyList(),
+    val shiftReminders: List<ShiftReminder> = emptyList(),
 )
 
 @Dao
@@ -176,6 +185,19 @@ interface HabitDao {
 
     @Query("UPDATE habits SET mosaicTemplate = :template WHERE id = :id AND archived = 0")
     suspend fun setMosaicTemplate(id: Long, template: String): Int
+
+    @Query("UPDATE habits SET reminderMinute = :minute WHERE id = :id AND archived = 0")
+    suspend fun setReminder(id: Long, minute: Int?): Int
+
+    @Query("SELECT * FROM habits WHERE archived = 0 AND reminderMinute IS NOT NULL")
+    suspend fun reminderHabits(): List<Habit>
+
+    @Query("""
+        SELECT COALESCE(SUM(focus_sessions.durationMillis), 0)
+        FROM focus_sessions JOIN session_habits ON session_habits.sessionId = focus_sessions.id
+        WHERE session_habits.habitId = :id AND focus_sessions.day = :day
+    """)
+    suspend fun trackedMillis(id: Long, day: Long): Long
 
     @Insert
     suspend fun insert(habit: Habit): Long
@@ -236,6 +258,15 @@ interface HabitDao {
     @Query("SELECT * FROM tasks ORDER BY id")
     suspend fun allTasks(): List<ChecklistTask>
 
+    @Query("SELECT * FROM task_projects ORDER BY id")
+    suspend fun allProjects(): List<TaskProject>
+
+    @Query("SELECT * FROM task_steps ORDER BY taskId, position")
+    suspend fun allTaskSteps(): List<TaskStep>
+
+    @Query("SELECT * FROM shift_reminders ORDER BY cycle, `key`")
+    suspend fun allShiftReminders(): List<ShiftReminder>
+
     @Query("SELECT * FROM work_shifts ORDER BY day, startMinute, id")
     suspend fun allShifts(): List<WorkShift>
 
@@ -248,7 +279,7 @@ interface HabitDao {
     @Transaction
     suspend fun snapshot() = HabitSnapshot(
         allHabits(), allCompletions(), allSessions(), allLinks(), allPlans(), allSkips(), allTasks(),
-        allShifts(), allTemplates(), allWorkCycles(),
+        allShifts(), allTemplates(), allWorkCycles(), allProjects(), allTaskSteps(), allShiftReminders(),
     )
 }
 
@@ -257,12 +288,14 @@ interface HabitDao {
         Habit::class, HabitCompletion::class, FocusSession::class, SessionHabit::class,
         ActiveTimer::class, DayPlan::class, PlanSkip::class, ChecklistTask::class,
         WorkShift::class, ShiftTemplate::class, WorkCycle::class,
+        TaskProject::class, TaskStep::class, ShiftReminder::class, ReminderSnooze::class,
     ],
-    version = 9,
+    version = 10,
     autoMigrations = [
         AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3),
         AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6),
         AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8), AutoMigration(from = 8, to = 9),
+        AutoMigration(from = 9, to = 10),
     ],
 )
 abstract class HabitDatabase : RoomDatabase() {
@@ -272,4 +305,5 @@ abstract class HabitDatabase : RoomDatabase() {
     internal abstract fun tasks(): TaskDao
     internal abstract fun work(): WorkDao
     internal abstract fun restore(): RestoreDao
+    internal abstract fun snoozes(): ReminderSnoozeDao
 }

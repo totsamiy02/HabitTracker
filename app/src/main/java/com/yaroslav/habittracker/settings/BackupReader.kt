@@ -19,6 +19,12 @@ import com.yaroslav.habittracker.planning.MAX_PLAN_MINUTES
 import com.yaroslav.habittracker.planning.PlanSkip
 import com.yaroslav.habittracker.planning.REMINDER_OFFSETS
 import com.yaroslav.habittracker.tasks.ChecklistTask
+import com.yaroslav.habittracker.tasks.MAX_TASK_STEPS
+import com.yaroslav.habittracker.tasks.TaskProject
+import com.yaroslav.habittracker.tasks.TaskReminder
+import com.yaroslav.habittracker.tasks.TaskRepeat
+import com.yaroslav.habittracker.tasks.TaskStep
+import com.yaroslav.habittracker.work.ShiftReminder
 import com.yaroslav.habittracker.tasks.TASK_TITLE_LIMIT
 import com.yaroslav.habittracker.timer.FocusSession
 import com.yaroslav.habittracker.timer.FOCUS_NOTE_LIMIT
@@ -39,7 +45,7 @@ import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal const val BACKUP_FORMAT = 9
+internal const val BACKUP_FORMAT = 10
 private const val MAX_BACKUP_BYTES = 8L * 1024 * 1024
 private const val MAX_JSON_DEPTH = 16
 
@@ -96,6 +102,7 @@ internal fun readBackup(input: InputStream): BackupPayload {
             } else {
                 DEFAULT_MOSAIC_TEMPLATE
             },
+            reminderMinute = if (version >= 10L) habit.optionalInt("reminderMinute", 0..1439) else null,
         )
     }
     val habitIds = unique(habits.map(Habit::id))
@@ -157,6 +164,11 @@ internal fun readBackup(input: InputStream): BackupPayload {
     } else emptyList()
     unique(skips)
 
+    val projects = if (version >= 10L) root.objects("taskProjects").map { project ->
+        TaskProject(project.id("id"), project.title("title", TASK_TITLE_LIMIT))
+    } else emptyList()
+    val projectIds = unique(projects.map(TaskProject::id))
+
     val tasks = if (version >= 4L) root.objects("tasks").map { task ->
         ChecklistTask(
             id = task.id("id"),
@@ -164,9 +176,28 @@ internal fun readBackup(input: InputStream): BackupPayload {
             deadlineDay = task.optionalDate("deadline"),
             done = task.flag("done"),
             priority = if (version >= 7L) task.int("priority", -1..1) else 0,
-        )
+            plannedDay = if (version >= 10L) task.optionalDate("plannedDate") else null,
+            completedDay = if (version >= 10L) task.optionalDate("completedDate") else null,
+            projectId = if (version >= 10L) task.optionalId("projectId")?.relatedTo(projectIds) else null,
+            repeat = if (version >= 10L) task.required("repeat")?.objectValue()?.let {
+                TaskRepeat(it.int("mode", 1..2), it.int("unit", 1..3), it.int("every", 1..99),
+                    it.optionalInt("monthDay", 1..31))
+            } else null,
+            reminder = if (version >= 10L) task.required("reminder")?.objectValue()?.let {
+                TaskReminder(it.date("date"), it.int("minute", 0..1439))
+            } else null,
+            nextId = if (version >= 10L) task.optionalId("nextId") else null,
+            touched = version >= 10L && task.flag("touched"),
+        ).also { verify(it.isValid()) }
     } else emptyList()
-    unique(tasks.map(ChecklistTask::id))
+    val taskIds = unique(tasks.map(ChecklistTask::id))
+    val following = unique(tasks.mapNotNull(ChecklistTask::nextId))
+    verify(following.all { it in taskIds } && tasks.all { it.nextId == null || it.nextId > it.id })
+    val steps = if (version >= 10L) root.objects("taskSteps").map { step ->
+        TaskStep(step.id("taskId").relatedTo(taskIds), step.int("position", 0 until MAX_TASK_STEPS),
+            step.title("title", TASK_TITLE_LIMIT), step.flag("done"))
+    } else emptyList()
+    unique(steps.map { it.taskId to it.position })
 
     val cycles = if (version >= 6L) root.objects("workCycles").map { cycle ->
         WorkCycle(
@@ -209,9 +240,21 @@ internal fun readBackup(input: InputStream): BackupPayload {
     } else emptyList()
     unique(templates.map(ShiftTemplate::id))
 
+    val manualShifts = shifts.filter { it.cycleDay == null }.mapTo(hashSetOf(), WorkShift::id)
+    val shiftReminders = if (version >= 10L) root.objects("shiftReminders").map { reminder ->
+        val cycle = reminder.flag("cycle")
+        ShiftReminder(
+            cycle = cycle,
+            key = if (cycle) reminder.date("date") else reminder.id("shiftId").relatedTo(manualShifts),
+            minutesBefore = reminder.int("minutesBefore", 15..120),
+        ).also { verify(it.isValid() && (!cycle || (firstCycle != null && it.key >= firstCycle))) }
+    } else emptyList()
+    unique(shiftReminders.map { it.cycle to it.key })
+
     return BackupPayload(
         version.toInt(),
-        HabitSnapshot(habits, completions, sessions, links, plans, skips, tasks, shifts, templates, cycles),
+        HabitSnapshot(habits, completions, sessions, links, plans, skips, tasks, shifts, templates, cycles,
+            projects, steps, shiftReminders),
     )
 }
 

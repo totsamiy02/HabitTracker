@@ -124,6 +124,12 @@ private fun BackupReview(copy: BackupCounts, current: BackupCounts? = null) {
             ReviewRow(R.string.work_templates, copy.templates, current?.templates)
             ReviewRow(R.string.work_backup_cycles, copy.cycles, current?.cycles)
             ReviewRow(R.string.work_backup_skips, copy.shiftSkips, current?.shiftSkips)
+            if (copy.projects != 0 || current?.projects?.let { it != 0 } == true)
+                ReviewRow(R.string.task_projects, copy.projects, current?.projects)
+            if (copy.steps != 0 || current?.steps?.let { it != 0 } == true)
+                ReviewRow(R.string.task_steps, copy.steps, current?.steps)
+            if (copy.reminders != 0 || current?.reminders?.let { it != 0 } == true)
+                ReviewRow(R.string.reminders_channel, copy.reminders, current?.reminders)
             Text(stringResource(R.string.backup_mosaic), style = MaterialTheme.typography.bodySmall)
         }
     }

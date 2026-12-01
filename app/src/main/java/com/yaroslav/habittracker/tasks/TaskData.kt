@@ -1,34 +1,25 @@
 package com.yaroslav.habittracker.tasks
 
-import android.app.Application
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
 import androidx.room.ColumnInfo
 import androidx.room.Dao
+import androidx.room.Embedded
 import androidx.room.Entity
+import androidx.room.ForeignKey
 import androidx.room.Insert
 import androidx.room.PrimaryKey
 import androidx.room.Query
-import com.yaroslav.habittracker.HabitTrackerApplication
+import androidx.room.Relation
+import androidx.room.Transaction
+import androidx.room.Update
 import com.yaroslav.habittracker.R
 import com.yaroslav.habittracker.calendar.CALENDAR_YEARS
 import java.time.LocalDate
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
 
 internal const val TASK_TITLE_LIMIT = 100
+internal const val MAX_TASK_STEPS = 30
+internal val taskDays = LocalDate.of(CALENDAR_YEARS.first, 1, 1).toEpochDay()..
+    LocalDate.of(CALENDAR_YEARS.last, 12, 31).toEpochDay()
 
 internal enum class TaskPriority(val value: Int, val label: Int) {
     Low(-1, R.string.task_priority_low),
@@ -38,10 +29,33 @@ internal enum class TaskPriority(val value: Int, val label: Int) {
 
 internal data class DueTasks(val overdue: List<ChecklistTask>, val today: List<ChecklistTask>)
 
-internal fun List<ChecklistTask>.dueTasks(day: Long): DueTasks = DueTasks(
-    overdue = filter { !it.done && it.deadlineDay != null && it.deadlineDay < day },
-    today = filter { it.deadlineDay == day }.sortedBy { it.done },
+internal fun List<ChecklistTask>.dueTasks(day: Long): DueTasks {
+    val overdue = filter { !it.done && it.deadlineDay != null && it.deadlineDay < day }
+    val overdueIds = overdue.mapTo(hashSetOf()) { it.id }
+    return DueTasks(
+        overdue = overdue,
+        today = filter { (it.deadlineDay == day || it.plannedDay == day) && it.id !in overdueIds }.sortedBy { it.done },
+    )
+}
+
+@Entity(tableName = "task_projects")
+data class TaskProject(@PrimaryKey(autoGenerate = true) val id: Long = 0, val title: String)
+
+@Entity(
+    tableName = "task_steps",
+    primaryKeys = ["taskId", "position"],
+    foreignKeys = [ForeignKey(
+        entity = ChecklistTask::class,
+        parentColumns = ["id"],
+        childColumns = ["taskId"],
+        onDelete = ForeignKey.CASCADE,
+    )],
 )
+data class TaskStep(val taskId: Long, val position: Int, val title: String, val done: Boolean = false)
+
+data class TaskReminder(val day: Long, val minute: Int) {
+    internal fun isValid(): Boolean = day in taskDays && minute in 0..1439
+}
 
 @Entity(tableName = "tasks")
 data class ChecklistTask(
@@ -50,81 +64,75 @@ data class ChecklistTask(
     val deadlineDay: Long? = null,
     val done: Boolean = false,
     @ColumnInfo(defaultValue = "0") val priority: Int = 0,
-)
+    val plannedDay: Long? = null,
+    val completedDay: Long? = null,
+    val projectId: Long? = null,
+    @Embedded(prefix = "repeat_") val repeat: TaskRepeat? = null,
+    @Embedded(prefix = "reminder_") val reminder: TaskReminder? = null,
+    val nextId: Long? = null,
+    @ColumnInfo(defaultValue = "0") val touched: Boolean = false,
+) {
+    internal val inInbox: Boolean get() = !done && plannedDay == null && deadlineDay == null
+
+    internal fun isValid(): Boolean = title.isNotBlank() && title.length <= TASK_TITLE_LIMIT &&
+        priority in -1..1 && listOfNotNull(plannedDay, deadlineDay, completedDay).all { it in taskDays } &&
+        (done || completedDay == null) && (repeat?.isValid() != false) && (reminder?.isValid() != false) &&
+        (repeat?.mode != RepeatMode.Calendar.code || plannedDay != null || deadlineDay != null)
+}
+
+internal data class TaskRecord(
+    @Embedded val task: ChecklistTask,
+    @Relation(parentColumn = "id", entityColumn = "taskId") val steps: List<TaskStep>,
+) {
+    val orderedSteps: List<TaskStep> get() = steps.sortedBy { it.position }
+}
 
 @Dao
 internal interface TaskDao {
-    @Query("SELECT * FROM tasks ORDER BY done, priority DESC, deadlineDay IS NULL, deadlineDay, id")
-    fun observe(): Flow<List<ChecklistTask>>
+    @Transaction
+    @Query("""
+        SELECT * FROM tasks ORDER BY done, priority DESC,
+            COALESCE(plannedDay, deadlineDay) IS NULL, COALESCE(plannedDay, deadlineDay), id
+    """)
+    fun observeRecords(): Flow<List<TaskRecord>>
+
+    @Query("SELECT * FROM task_projects ORDER BY title COLLATE NOCASE, id")
+    fun observeProjects(): Flow<List<TaskProject>>
+
+    @Transaction
+    @Query("SELECT * FROM tasks WHERE id = :id")
+    suspend fun record(id: Long): TaskRecord?
+
+    @Query("SELECT * FROM tasks WHERE id = :id")
+    suspend fun find(id: Long): ChecklistTask?
+
+    @Query("SELECT * FROM task_projects WHERE id = :id")
+    suspend fun findProject(id: Long): TaskProject?
+
+    @Query("SELECT * FROM tasks WHERE done = 0 AND reminder_day IS NOT NULL")
+    suspend fun reminderTasks(): List<ChecklistTask>
 
     @Insert
-    suspend fun insert(task: ChecklistTask)
+    suspend fun insert(task: ChecklistTask): Long
 
-    @Query("UPDATE tasks SET title = :title, deadlineDay = :deadline, priority = :priority WHERE id = :id")
-    suspend fun update(id: Long, title: String, deadline: Long?, priority: Int): Int
+    @Insert
+    suspend fun insert(project: TaskProject): Long
 
-    @Query("UPDATE tasks SET done = :done WHERE id = :id AND done = :expected")
-    suspend fun setDone(id: Long, done: Boolean, expected: Boolean): Int
-}
+    @Update
+    suspend fun update(task: ChecklistTask): Int
 
-internal sealed interface TaskState {
-    data object Loading : TaskState
-    data object Failed : TaskState
-    data class Ready(val items: List<ChecklistTask>) : TaskState
-}
+    @Query("DELETE FROM tasks WHERE id = :id")
+    suspend fun delete(id: Long)
 
-internal class TaskViewModel(application: Application) : AndroidViewModel(application) {
-    private val dao = (application as HabitTrackerApplication).database.tasks()
-    private val attempt = MutableStateFlow(0)
+    @Query("DELETE FROM task_steps WHERE taskId = :id")
+    suspend fun clearSteps(id: Long)
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val tasks = attempt.flatMapLatest {
-        dao.observe()
-            .map<List<ChecklistTask>, TaskState> { TaskState.Ready(it) }
-            .catch { emit(TaskState.Failed) }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TaskState.Loading)
+    @Insert
+    suspend fun insertSteps(steps: List<TaskStep>)
 
-    fun retry() = attempt.update { it + 1 }
+    @Query("UPDATE task_steps SET done = :done WHERE taskId = :id AND position = :position AND done <> :done")
+    suspend fun setStep(id: Long, position: Int, done: Boolean): Int
 
-    var busy by mutableStateOf(false)
-        private set
-    var failed by mutableStateOf(false)
-        private set
-
-    fun clearError() {
-        failed = false
-    }
-
-    fun save(id: Long?, title: String, deadline: LocalDate?, priority: TaskPriority, saved: () -> Unit) {
-        val normalized = title.trim()
-        if (normalized.length !in 1..TASK_TITLE_LIMIT) return
-        if (deadline != null && deadline.year !in CALENDAR_YEARS) return
-        write {
-            val day = deadline?.toEpochDay()
-            if (id == null) dao.insert(ChecklistTask(title = normalized, deadlineDay = day, priority = priority.value))
-            else check(dao.update(id, normalized, day, priority.value) == 1)
-            saved()
-        }
-    }
-
-    fun toggle(task: ChecklistTask, changed: () -> Unit = {}) = write {
-        if (dao.setDone(task.id, !task.done, task.done) == 1) changed()
-    }
-
-    private fun write(action: suspend () -> Unit) {
-        if (busy) return
-        busy = true
-        failed = false
-        viewModelScope.launch {
-            try {
-                action()
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                failed = true
-            } finally {
-                busy = false
-            }
-        }
-    }
+    @Query("UPDATE tasks SET touched = 1 WHERE id = :id")
+    suspend fun touch(id: Long)
 }

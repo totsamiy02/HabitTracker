@@ -38,7 +38,8 @@ internal sealed interface WorkLoad<out T> {
 }
 
 internal class WorkViewModel(application: Application) : AndroidViewModel(application) {
-    private val database = (application as HabitTrackerApplication).database
+    private val app = application as HabitTrackerApplication
+    private val database = app.database
     private val resolver = application.contentResolver
     private var csv: List<WorkShift>? = null
     var csvWriting by mutableStateOf(false)
@@ -51,6 +52,10 @@ internal class WorkViewModel(application: Application) : AndroidViewModel(applic
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val templates = attempt.flatMapLatest { dao.observeTemplates().asLoad() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), WorkLoad.Loading)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val shiftReminders = attempt.flatMapLatest { dao.observeReminders().asLoad() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), WorkLoad.Loading)
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -130,6 +135,10 @@ internal class WorkViewModel(application: Application) : AndroidViewModel(applic
         repository.save(cycle, expected)
     }
 
+    fun setReminder(shift: WorkShift, minutes: Int?, finished: () -> Unit) = write(finished) {
+        repository.setReminder(shift, minutes)
+    }
+
     fun delete(shift: WorkShift, finished: () -> Unit) = write(finished) { repository.delete(shift) }
     fun delete(template: ShiftTemplate, finished: () -> Unit) = write(finished) { dao.deleteTemplate(template) }
 
@@ -140,6 +149,7 @@ internal class WorkViewModel(application: Application) : AndroidViewModel(applic
         viewModelScope.launch {
             try {
                 block()
+                app.refreshReminders()
                 finished()
             } catch (error: CancellationException) {
                 throw error

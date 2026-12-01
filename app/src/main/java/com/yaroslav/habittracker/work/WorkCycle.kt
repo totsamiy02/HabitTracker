@@ -49,6 +49,8 @@ internal class WorkSchedule(
 ) {
     private val overrides = shifts.mapNotNull { it.cycleDay }.toSet()
     private val byDay = shifts.filterNot { it.cancelled }.groupBy { it.day }
+    private val savedCycles = shifts.filter { it.cycleDay != null && !it.cancelled }.associateBy { it.cycleDay }
+    private val manual = shifts.filter { it.cycleDay == null }.associateBy { it.id }
 
     fun withCycle(cycle: WorkCycle): List<WorkCycle> =
         if (cycle in cycles) cycles else cycles.filter { it.startDay < cycle.startDay } + cycle
@@ -68,6 +70,10 @@ internal class WorkSchedule(
             }) return saved
         return (saved + generated).sortedBy { it.hours.startMinute }
     }
+
+    fun forReminder(setting: ShiftReminder): WorkShift? = if (setting.cycle) {
+        savedCycles[setting.key] ?: on(setting.key).firstOrNull { it.cycleDay == setting.key }
+    } else manual[setting.key]
 
     fun upcoming(now: ZonedDateTime): UpcomingWork? {
         val today = now.toLocalDate()

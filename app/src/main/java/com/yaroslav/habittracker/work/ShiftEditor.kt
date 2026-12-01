@@ -368,6 +368,8 @@ internal fun ShiftCard(
     goTo: () -> Unit,
     edit: () -> Unit,
     worked: () -> Unit,
+    reminder: (() -> Unit)? = null,
+    reminderMinutes: Int? = null,
     modifier: Modifier = Modifier,
 ) {
     Panel(modifier.fillMaxWidth()) {
@@ -407,6 +409,10 @@ internal fun ShiftCard(
                 ) {
                     TextButton(onClick = edit) { Text(stringResource(R.string.calendar_edit)) }
                     if (shift.actual == null) {
+                        if (reminder != null) TextButton(onClick = reminder) {
+                            Text(if (reminderMinutes == null) stringResource(R.string.reminders_title) else
+                                stringResource(R.string.reminders_shift_before, reminderMinutes))
+                        }
                         OutlinedButton(onClick = worked) { Text(stringResource(R.string.work_mark_worked)) }
                     }
                 }

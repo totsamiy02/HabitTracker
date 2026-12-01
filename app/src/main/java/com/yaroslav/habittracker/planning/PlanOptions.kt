@@ -129,7 +129,7 @@ private fun OptionPicker(title: String, selection: String, choices: List<Pair<St
 }
 
 @Composable
-private fun ReminderPermission() {
+internal fun ReminderPermission(channel: String = PLAN_REMINDER_CHANNEL) {
     val context = LocalContext.current
     val app = context.applicationContext as HabitTrackerApplication
     val activity = remember(context) { context.activity() }
@@ -142,7 +142,7 @@ private fun ReminderPermission() {
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresh++ }
 
-    val allowed = remember(refresh, context) { remindersEnabled(context) }
+    val allowed = remember(refresh, context, channel) { remindersEnabled(context, channel) }
     if (allowed) return
 
     val canExplain = Build.VERSION.SDK_INT >= 33 &&
@@ -157,7 +157,10 @@ private fun ReminderPermission() {
         launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
-    Text(stringResource(R.string.plan_reminder_disabled), style = MaterialTheme.typography.bodySmall)
+    val disabledMessage = if (channel == PLAN_REMINDER_CHANNEL) {
+        R.string.plan_reminder_disabled
+    } else R.string.reminders_permission_unavailable
+    Text(stringResource(disabledMessage), style = MaterialTheme.typography.bodySmall)
     TextButton(onClick = {
         when {
             openSettings -> try {
@@ -177,7 +180,9 @@ private fun ReminderPermission() {
         AlertDialog(
             onDismissRequest = { rationale = false },
             title = { Text(stringResource(R.string.plan_reminder_allow)) },
-            text = { Text(stringResource(R.string.plan_reminder_permission_description)) },
+            text = { Text(stringResource(if (channel == PLAN_REMINDER_CHANNEL) {
+                R.string.plan_reminder_permission_description
+            } else R.string.reminders_permission_description)) },
             dismissButton = { TextButton({ rationale = false }) { Text(stringResource(R.string.cancel)) } },
             confirmButton = {
                 TextButton({

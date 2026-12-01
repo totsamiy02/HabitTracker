@@ -23,8 +23,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,6 +60,7 @@ import com.yaroslav.habittracker.habits.WeeklyGoalLabel
 import com.yaroslav.habittracker.habits.mosaicLayout
 import com.yaroslav.habittracker.habits.russianLocale
 import com.yaroslav.habittracker.tasks.ChecklistTask
+import com.yaroslav.habittracker.tasks.QuickTaskDialog
 import com.yaroslav.habittracker.tasks.TaskCard
 import com.yaroslav.habittracker.tasks.dueTasks
 import com.yaroslav.habittracker.tasks.TaskState
@@ -103,10 +106,13 @@ internal fun TodayScreen(
     val date = state.date
     val day = date.toEpochDay()
     val taskState by tasks.tasks.collectAsStateWithLifecycle()
+    var quickTask by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val undo = stringResource(R.string.task_undo)
     val taskCompleted = stringResource(R.string.task_completed_notice)
     val taskReopened = stringResource(R.string.task_reopened_notice)
+    val inboxMessage = stringResource(R.string.task_inbox_saved)
+    val openInbox = stringResource(R.string.task_inbox_open)
 
     fun toggle(task: ChecklistTask) {
         tasks.toggle(task) {
@@ -147,7 +153,10 @@ internal fun TodayScreen(
     }
 
     ScreenContent {
-        TodayHeader(date)
+        TodayHeader(date) {
+            tasks.clearError()
+            quickTask = true
+        }
         if (active != null) {
             TodayTimerBar(timer, active, linkedPlan, state.habits, open = openTimer)
         } else if (saved != null) {
@@ -240,14 +249,20 @@ internal fun TodayScreen(
                         Text(stringResource(R.string.task_overdue_count, due.overdue.size),
                             style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.error)
                         for (task in due.overdue) {
-                            TaskCard(task, enabled = !tasks.busy, day = day) { toggle(task) }
+                            TaskCard(task, enabled = !tasks.busy, day = day, open = {
+                                tasks.clearError()
+                                habits.open(Screen.TaskDetails(task.id))
+                            }) { toggle(task) }
                         }
                     }
                     if (due.overdue.isNotEmpty() && due.today.isNotEmpty()) {
                         Text(stringResource(R.string.task_due_today), style = MaterialTheme.typography.labelLarge)
                     }
                     for (task in due.today) {
-                        TaskCard(task, enabled = !tasks.busy, day = day) { toggle(task) }
+                        TaskCard(task, enabled = !tasks.busy, day = day, open = {
+                                tasks.clearError()
+                                habits.open(Screen.TaskDetails(task.id))
+                            }) { toggle(task) }
                     }
                     if (tasks.failed) {
                         Text(stringResource(R.string.task_save_error), color = MaterialTheme.colorScheme.error)
@@ -260,10 +275,22 @@ internal fun TodayScreen(
             Text(stringResource(R.string.stats_title))
         }
     }
+    if (quickTask) QuickTaskDialog(tasks, dismiss = { quickTask = false }) {
+        quickTask = false
+        scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            if (snackbar.showSnackbar(inboxMessage, openInbox, duration = SnackbarDuration.Long) ==
+                SnackbarResult.ActionPerformed
+            ) {
+                tasks.showInbox = true
+                habits.selectTab(Tab.Tasks)
+            }
+        }
+    }
 }
 
 @Composable
-private fun TodayHeader(date: LocalDate) {
+private fun TodayHeader(date: LocalDate, quickAdd: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
@@ -288,6 +315,9 @@ private fun TodayHeader(date: LocalDate) {
                 Text(date.format(monthShort).trimEnd('.').uppercase(russianLocale), style = MaterialTheme.typography.labelSmall)
                 Text(date.dayOfMonth.toString(), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             }
+        }
+        FilledTonalIconButton(quickAdd) {
+            AppIcon(R.drawable.ic_add, description = stringResource(R.string.task_quick_add))
         }
     }
 }

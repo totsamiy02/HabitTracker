@@ -53,6 +53,9 @@
             </intent-filter>
         </receiver>
 
+        <activity android:name=".planning.ReminderSnoozeActivity" android:exported="false"
+            android:excludeFromRecents="true" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

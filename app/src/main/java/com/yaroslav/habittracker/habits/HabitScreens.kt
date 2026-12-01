@@ -31,6 +31,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.yaroslav.habittracker.R
+import com.yaroslav.habittracker.calendar.planClockLabel
 import com.yaroslav.habittracker.ui.AppIcon
 import com.yaroslav.habittracker.ui.Panel
 import com.yaroslav.habittracker.ui.ScreenContent
@@ -182,6 +183,7 @@ internal fun HabitDetailsScreen(
     restore: () -> Unit,
     saveWeekly: (Int?, () -> Unit) -> Unit,
     changeMosaic: () -> Unit,
+    changeReminder: () -> Unit,
     markToday: () -> Unit,
     undoToday: () -> Unit,
     openTimer: () -> Unit,
@@ -214,6 +216,11 @@ internal fun HabitDetailsScreen(
         } else {
             if (timed) HabitDayProgress(progress)
             WeeklyGoalCard(progress, date, writing, saveWeekly)
+            OutlinedButton(changeReminder, Modifier.fillMaxWidth(), enabled = !writing) {
+                val minute = progress.habit.reminderMinute
+                Text(if (minute == null) stringResource(R.string.reminders_title)
+                    else stringResource(R.string.reminders_summary, planClockLabel(minute)))
+            }
         }
         Panel(Modifier.fillMaxWidth()) {
             Column(

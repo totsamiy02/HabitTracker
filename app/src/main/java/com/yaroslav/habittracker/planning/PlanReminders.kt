@@ -54,10 +54,10 @@ internal fun reminderPermissionGranted(context: Context): Boolean =
         context, Manifest.permission.POST_NOTIFICATIONS,
     ) == PackageManager.PERMISSION_GRANTED
 
-internal fun remindersEnabled(context: Context): Boolean {
+internal fun remindersEnabled(context: Context, channel: String = PLAN_REMINDER_CHANNEL): Boolean {
     val notifications = context.getSystemService(NotificationManager::class.java)
     return reminderPermissionGranted(context) && notifications.areNotificationsEnabled() &&
-        notifications.getNotificationChannel(PLAN_REMINDER_CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+        notifications.getNotificationChannel(channel)?.importance != NotificationManager.IMPORTANCE_NONE
 }
 
 internal class ReminderScheduler(private val context: Context, private val database: HabitDatabase) {
@@ -67,30 +67,49 @@ internal class ReminderScheduler(private val context: Context, private val datab
 
     private val alarmState = context.getSharedPreferences("plan_alarm", Context.MODE_PRIVATE)
     private val scheduledAt get() = alarmState.getLong(EXPECTED_AT, 0L)
+    private val entries = EntryReminders(context, database)
 
-    suspend fun refresh() = lock.withLock {
-        val now = ZonedDateTime.now()
-        val plans = inventory()
-        deliverIfDue(scheduledAt, now, plans)
-        schedule(now, plans)
+    suspend fun refresh(reset: Boolean = false) = lock.withLock {
+        if (reset) {
+            alarmState.edit().remove(EXPECTED_AT).apply()
+            entries.clearNotices()
+        }
+        refreshLocked()
     }
 
     suspend fun fire(expectedAt: Long) = lock.withLock {
-        if (expectedAt != scheduledAt) return@withLock
-        val now = ZonedDateTime.now()
-        val plans = inventory()
-        deliverIfDue(expectedAt, now, plans)
-        schedule(now, plans)
+        if (expectedAt == scheduledAt) refreshLocked()
     }
 
-    private fun deliverIfDue(expectedAt: Long, now: ZonedDateTime, plans: PlanSchedule) {
-        if (expectedAt <= 0 || !remindersEnabled(context)) return
+    suspend fun mark(ref: ReminderRef) = lock.withLock {
+        entries.mark(ref, ZonedDateTime.now())
+        refreshLocked()
+    }
+
+    suspend fun snooze(ref: ReminderRef, minutes: Int): Boolean = lock.withLock {
+        val changed = entries.snooze(ref, minutes, ZonedDateTime.now())
+        if (changed) refreshLocked()
+        changed
+    }
+
+    private suspend fun refreshLocked() {
+        val now = ZonedDateTime.now()
+        val entriesAllowed = remindersEnabled(context, ENTRY_REMINDER_CHANNEL)
+        val plans = if (remindersEnabled(context)) inventory() else null
+        val expectedAt = scheduledAt
         val age = now.toInstant().toEpochMilli() - expectedAt
-        if (age !in 0..MAX_LATE_MILLIS) return
-        val expected = Instant.ofEpochMilli(expectedAt - 1).atZone(now.zone)
-        for (reminder in plans.nextReminders(expected).filter { it.atMillis == expectedAt }) {
-            notify(reminder)
+        if (expectedAt > 0 && age in 0..MAX_LATE_MILLIS) {
+            val cutoff = Instant.ofEpochMilli(expectedAt - 1).atZone(now.zone)
+            plans?.nextReminders(cutoff)?.filter { it.atMillis == expectedAt }?.forEach(::notify)
+            if (entriesAllowed) {
+                entries.upcoming(cutoff, now).filter { it.atMillis == expectedAt }.forEach(entries::notify)
+            }
         }
+        entries.clean(now)
+
+        val nextPlan = plans?.nextReminders(now)?.firstOrNull()?.atMillis
+        val nextEntry = if (entriesAllowed) entries.upcoming(now, now).minOfOrNull { it.atMillis } else null
+        schedule(listOfNotNull(nextPlan, nextEntry).minOrNull())
     }
 
     private suspend fun inventory(): PlanSchedule = database.withTransaction {
@@ -99,30 +118,25 @@ internal class ReminderScheduler(private val context: Context, private val datab
         PlanSchedule(plans, database.habits().allSkips().filter { it.planId in ids }.toSet())
     }
 
-    private fun schedule(now: ZonedDateTime, plans: PlanSchedule) {
-        val upcoming = if (remindersEnabled(context)) {
-            plans.nextReminders(now).firstOrNull()
-        } else {
-            null
-        }
-        if (upcoming == null) {
+    private fun schedule(atMillis: Long?) {
+        if (atMillis == null) {
             alarmManager.cancel(reminderIntent(0))
             alarmState.edit().remove(EXPECTED_AT).apply()
             return
         }
 
-        val pending = reminderIntent(upcoming.atMillis)
+        val pending = reminderIntent(atMillis)
         if (Build.VERSION.SDK_INT < 31 || alarmManager.canScheduleExactAlarms()) {
             try {
-                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, upcoming.atMillis, pending)
-                alarmState.edit().putLong(EXPECTED_AT, upcoming.atMillis).apply()
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMillis, pending)
+                alarmState.edit().putLong(EXPECTED_AT, atMillis).apply()
                 return
             } catch (_: SecurityException) {
                 // Alarm permission can be revoked between checking and scheduling.
             }
         }
-        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, upcoming.atMillis, pending)
-        alarmState.edit().putLong(EXPECTED_AT, upcoming.atMillis).apply()
+        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMillis, pending)
+        alarmState.edit().putLong(EXPECTED_AT, atMillis).apply()
     }
 
     private fun reminderIntent(timestamp: Long): PendingIntent = PendingIntent.getBroadcast(
@@ -194,6 +208,11 @@ internal class ReminderScheduler(private val context: Context, private val datab
 
 class PlanReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == MARK_ENTRY_REMINDER) {
+            val ref = ReminderRef.parse(intent.data) ?: return
+            if (ref.kind != EntryKind.Shift) service(context) { mark(ref) }
+            return
+        }
         if (intent.action != FIRE_PLAN_REMINDER) return
         val expected = intent.getLongExtra(EXPECTED_AT, 0)
         if (expected <= 0) return

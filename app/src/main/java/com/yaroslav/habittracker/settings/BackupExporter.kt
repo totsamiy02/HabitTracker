@@ -35,6 +35,7 @@ internal fun HabitSnapshot.toBackupDocument(): String {
             put("archived", habit.archived)
             put("weeklyGoal", habit.weeklyGoal ?: JSONObject.NULL)
             put("mosaicTemplate", habit.mosaicPattern.id)
+            put("reminderMinute", habit.reminderMinute ?: JSONObject.NULL)
         })
     }
 
@@ -90,6 +91,25 @@ internal fun HabitSnapshot.toBackupDocument(): String {
             put("deadline", task.deadlineDay?.let { LocalDate.ofEpochDay(it).toString() } ?: JSONObject.NULL)
             put("done", task.done)
             put("priority", task.priority)
+            put("plannedDate", task.plannedDay?.let { LocalDate.ofEpochDay(it).toString() } ?: JSONObject.NULL)
+            put("completedDate", task.completedDay?.let { LocalDate.ofEpochDay(it).toString() } ?: JSONObject.NULL)
+            put("projectId", task.projectId ?: JSONObject.NULL)
+            put("nextId", task.nextId ?: JSONObject.NULL)
+            put("touched", task.touched)
+            put("repeat", task.repeat?.let { rule ->
+                JSONObject().apply {
+                    put("mode", rule.mode)
+                    put("unit", rule.unit)
+                    put("every", rule.every)
+                    put("monthDay", rule.monthDay ?: JSONObject.NULL)
+                }
+            } ?: JSONObject.NULL)
+            put("reminder", task.reminder?.let { reminder ->
+                JSONObject().apply {
+                    put("date", LocalDate.ofEpochDay(reminder.day).toString())
+                    put("minute", reminder.minute)
+                }
+            } ?: JSONObject.NULL)
         }
     })
     val shiftEntries = JSONArray(shifts.map { shift ->
@@ -136,6 +156,21 @@ internal fun HabitSnapshot.toBackupDocument(): String {
         put("plans", planEntries)
         put("skips", skipEntries)
         put("tasks", taskEntries)
+        put("taskProjects", JSONArray(projects.map { project ->
+            JSONObject().put("id", project.id).put("title", project.title)
+        }))
+        put("taskSteps", JSONArray(steps.map { step ->
+            JSONObject().put("taskId", step.taskId).put("position", step.position)
+                .put("title", step.title).put("done", step.done)
+        }))
+        put("shiftReminders", JSONArray(shiftReminders.map { reminder ->
+            JSONObject().apply {
+                put("cycle", reminder.cycle)
+                if (reminder.cycle) put("date", LocalDate.ofEpochDay(reminder.key).toString())
+                else put("shiftId", reminder.key)
+                put("minutesBefore", reminder.minutesBefore)
+            }
+        }))
         put("shifts", shiftEntries)
         put("shiftTemplates", templateEntries)
         put("workCycles", cycleEntries)

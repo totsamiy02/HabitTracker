@@ -7,6 +7,7 @@ import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Transaction
@@ -130,6 +131,15 @@ internal interface WorkDao {
 
     @Query("SELECT * FROM work_cycles ORDER BY startDay")
     suspend fun allCycles(): List<WorkCycle>
+
+    @Query("SELECT * FROM shift_reminders")
+    fun observeReminders(): Flow<List<ShiftReminder>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun putReminder(reminder: ShiftReminder)
+
+    @Query("DELETE FROM shift_reminders WHERE cycle = :cycle AND `key` = :key")
+    suspend fun removeReminder(cycle: Boolean, key: Long)
 
     @Transaction
     suspend fun schedule() = WorkSchedule(allShifts(), allCycles())

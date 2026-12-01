@@ -82,12 +82,14 @@ internal object TimerRuntime {
             val saved = app.timers.finish(id, expiredOnly = false)
             cancelAlarm(app, id)
             dismissPhaseNotification(app)
+            if (saved != null) app.refreshReminders()
             return@withContext saved
         }
         when (val expiration = app.timers.expire(id)) {
             is TimerExpiration.Saved -> {
                 cancelAlarm(app, id)
                 TimerNotifications.finished(app, expiration.session.durationMillis)
+                app.refreshReminders()
                 expiration.session
             }
             is TimerExpiration.Ready -> {
