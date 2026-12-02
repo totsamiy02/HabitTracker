@@ -58,6 +58,7 @@ import com.yaroslav.habittracker.habits.Screen
 import com.yaroslav.habittracker.habits.Tab
 import com.yaroslav.habittracker.habits.WeeklyGoalLabel
 import com.yaroslav.habittracker.habits.mosaicLayout
+import com.yaroslav.habittracker.habits.quantitySummary
 import com.yaroslav.habittracker.habits.russianLocale
 import com.yaroslav.habittracker.tasks.ChecklistTask
 import com.yaroslav.habittracker.tasks.QuickTaskDialog
@@ -106,6 +107,7 @@ internal fun TodayScreen(
     val date = state.date
     val day = date.toEpochDay()
     val taskState by tasks.tasks.collectAsStateWithLifecycle()
+    val focus = dayFocusState(habits, day)
     var quickTask by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val undo = stringResource(R.string.task_undo)
@@ -138,10 +140,10 @@ internal fun TodayScreen(
     }
     val linkedPlan = plans.firstOrNull { it.plan.id == activeToday?.planId }?.plan
     val saved = timer.saved?.takeIf { session ->
-        session.day == day && session.planId != null &&
-            state.habits.any { habit -> habit.sessions.any { it.id == session.id } }
+        session.day == day && (session.taskTitle != null || session.planId != null &&
+            state.habits.any { habit -> habit.sessions.any { it.id == session.id } })
     }
-    val archivedIds = state.habits.filter { it.habit.archived }.mapTo(mutableSetOf()) { it.habit.id }
+    val unavailableIds = state.habits.filter { it.habit.archived || it.pauseToday != null }.mapTo(mutableSetOf()) { it.habit.id }
     val linkedHabits = plans.mapNotNull { it.plan.habitId }.toSet()
     val shownHabits = state.active.filter { progress ->
         progress.habit.isScheduled(date.dayOfWeek) || progress.habit.id in linkedHabits
@@ -171,6 +173,17 @@ internal fun TodayScreen(
             }
         }
 
+        if (focus != null && taskState is TaskState.Ready) {
+            DayFocusSection(
+                focus, (taskState as TaskState.Ready).items, active == null && !timer.busy,
+                openTemplates = { habits.open(Screen.FocusTemplates) },
+                editPins = { habits.open(Screen.FocusPins) },
+                openTask = { tasks.clearError(); habits.open(Screen.TaskDetails(it)) },
+                toggle = ::toggle,
+                start = { startTimer(taskFocusRequest(it.title, focus.preset.workMinutes)) },
+            )
+        }
+
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SectionHeading(R.string.calendar_plans)
             when (val current = planState) {
@@ -183,10 +196,14 @@ internal fun TodayScreen(
                     for (entry in current.entries) {
                         val planTimer = activeToday?.takeIf { it.planId == entry.plan.id }
                         TodayPlanCard(entry, planTimer, !timer.busy && active == null,
-                            archived = entry.plan.habitId in archivedIds) { plan ->
-                            val habit = state.habits.firstOrNull { it.habit.id == plan.habitId }
-                            val seconds = suggestedPlanSeconds(plan, habit, entry.recordedMillis)
-                            startTimer(TimerStartRequest(seconds * 1_000L, planId = plan.id))
+                            archived = entry.plan.habitId in unavailableIds) { plan ->
+                            if (plan.focusTaskId != null) {
+                                startTimer(taskFocusRequest(plan.title, plan.durationMinutes ?: 25, plan.id))
+                            } else {
+                                val habit = state.habits.firstOrNull { it.habit.id == plan.habitId }
+                                val seconds = suggestedPlanSeconds(plan, habit, entry.recordedMillis)
+                                startTimer(TimerStartRequest(seconds * 1_000L, planId = plan.id))
+                            }
                         }
                     }
                 }
@@ -210,7 +227,7 @@ internal fun TodayScreen(
             if (state.habits.isEmpty()) {
                 FirstHabitCard { habits.open(Screen.HabitEditor()) }
             } else {
-                if (state.scheduled.count { !it.completedToday && it.habit.targetMinutes == null } >= 2) {
+                if (state.scheduled.count { !it.completedToday && it.habit.canMarkSimply } >= 2) {
                     OutlinedButton({ habits.open(Screen.BulkMark) }, Modifier.fillMaxWidth()) {
                         Text(stringResource(R.string.bulk_mark))
                     }
@@ -372,14 +389,14 @@ private fun TodayPlanCard(
                 active != null -> PlanStatus(stringResource(if (active.running) R.string.today_plan_running else R.string.today_plan_paused))
                 hasFinished && hint != null -> PlanStatus(hint)
                 archived -> PlanStatus(stringResource(R.string.habit_archived))
-                plan.habitId != null -> {
+                plan.habitId != null || plan.focusTaskId != null -> {
                     val label = if (recorded > 0) R.string.today_plan_start_again else R.string.timer_start
                     val description = stringResource(R.string.today_plan_start_description, plan.title)
                     Button(
                         onClick = { start(plan) },
                         modifier = Modifier.semantics { contentDescription = description },
                         enabled = canStart,
-                    ) { Text(stringResource(label)) }
+                    ) { Text(stringResource(if (plan.focusTaskId != null) R.string.pomodoro else label)) }
                 }
             }
         }
@@ -413,9 +430,16 @@ private fun TodayHabitCard(progress: HabitProgress, open: () -> Unit) {
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(progress.habit.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                HabitDayProgress(progress)
+                if (progress.pauseToday != null) {
+                    Text(stringResource(R.string.habit_paused), style = MaterialTheme.typography.bodySmall)
+                } else {
+                    HabitDayProgress(progress)
+                    progress.habit.quantityGoal?.let { goal ->
+                        Text(quantitySummary(goal, progress.logToday?.quantity ?: 0), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
                 WeeklyGoalLabel(progress)
-                if (target != null) {
+                if (target != null && progress.pauseToday == null) {
                     val remaining = target * 60_000L - progress.todayMillis
                     val label = if (progress.completedToday) stringResource(R.string.habit_goal_met)
                     else stringResource(R.string.today_goal_remaining, durationLabel(remaining))

@@ -77,7 +77,7 @@ internal fun HistoryScreen(
             }
         }
 
-        if (progress.marks.isEmpty() && progress.sessions.isEmpty()) {
+        if (progress.marks.isEmpty() && progress.sessions.isEmpty() && progress.logs.isEmpty() && progress.pauses.isEmpty()) {
             Text(stringResource(R.string.history_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (progress.marks.isNotEmpty()) {
@@ -89,6 +89,24 @@ internal fun HistoryScreen(
                 hint = null,
                 open = if (archived) null else ({ selectedMark = day }),
             )
+        }
+        for (log in progress.logs) {
+            val day = LocalDate.ofEpochDay(log.day).historyLabel()
+            log.quantity?.let { count ->
+                val goal = progress.habit.quantityGoal
+                val hint = when {
+                    log.limitConfirmed -> stringResource(if (log.quantityMet == true) R.string.habit_quantity_confirmed else R.string.habit_quantity_over)
+                    log.quantityMet == null -> stringResource(R.string.habit_quantity_pending)
+                    else -> stringResource(R.string.habit_quantity_goal)
+                }
+                HistoryRow(day, hint, stringResource(R.string.habit_quantity_saved_summary, count, log.quantityUnit ?: goal?.unit.orEmpty()), open = null)
+            }
+            log.fallback?.let { action ->
+                HistoryRow(day, action, stringResource(if (log.fallbackMet) R.string.habit_fallback_credited else R.string.habit_fallback_saved), open = null)
+            }
+        }
+        for (pause in progress.pauses) {
+            HistoryRow(stringResource(R.string.habit_pause_title), pauseLabel(pause), open = null)
         }
         if (progress.sessions.isNotEmpty()) {
             Text(stringResource(R.string.history_sessions), style = MaterialTheme.typography.titleLarge)

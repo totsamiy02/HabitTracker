@@ -35,6 +35,7 @@ data class FocusSession(
     val planId: Long? = null,
     val note: String? = null,
     val pomodoroRounds: Int? = null,
+    val taskTitle: String? = null,
 )
 
 @Entity(
@@ -83,6 +84,7 @@ internal data class ActiveTimer(
     val bootCount: Int,
     val planId: Long? = null,
     @Embedded(prefix = "pomodoro_") val pomodoro: PomodoroProgress? = null,
+    val taskTitle: String? = null,
 ) {
     val running: Boolean get() = runningSinceElapsed != null
 

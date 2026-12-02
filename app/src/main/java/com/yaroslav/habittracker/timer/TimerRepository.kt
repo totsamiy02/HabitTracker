@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.room.withTransaction
+import com.yaroslav.habittracker.tasks.TASK_TITLE_LIMIT
 import com.yaroslav.habittracker.habits.HabitDatabase
 import java.time.Instant
 import java.time.LocalDate
@@ -28,30 +29,37 @@ internal class TimerRepository(
         habitIds: Set<Long>,
         planId: Long? = null,
         pomodoro: PomodoroSettings? = null,
+        taskTitle: String? = null,
     ): ActiveTimer = database.withTransaction {
         timer.active()?.let { return@withTransaction it }
         require(limitMillis == null || limitMillis in 1..MAX_SESSION_MINUTES * 60_000L)
         require(pomodoro == null || pomodoro.isValid())
+        require(taskTitle == null || (taskTitle.isNotBlank() && taskTitle.length <= TASK_TITLE_LIMIT))
+        val now = now()
+        val zone = ZoneId.systemDefault()
+        val day = Instant.ofEpochMilli(now.wallMillis).atZone(zone).toLocalDate().toEpochDay()
         val selected = habitIds.filter { id ->
-            habits.find(id)?.let { !it.archived && it.targetMinutes != null } == true
+            habits.find(id)?.let { !it.archived && it.targetMinutes != null } == true && !habits.isPaused(id, day)
         }.toMutableSet()
-        if (planId != null) {
-            val habitId = requireNotNull(database.calendar().find(planId)?.habitId)
-            require(habits.find(habitId)?.archived == false)
+        val plan = planId?.let { requireNotNull(database.calendar().find(it)) }
+        if (plan != null && plan.focusTaskId == null) {
+            val habitId = requireNotNull(plan.habitId)
+            require(habits.find(habitId)?.archived == false && !habits.isPaused(habitId, day))
             selected.add(habitId)
         }
-        val now = now()
+        val title = plan?.takeIf { it.focusTaskId != null }?.title ?: taskTitle
         val draft = ActiveTimer(
             id = UUID.randomUUID().toString(),
             limitMillis = pomodoro?.limit(PomodoroPhase.Work) ?: limitMillis,
             selectedHabitIds = selected.joinToString(","),
             startedAtMillis = now.wallMillis,
-            zoneId = ZoneId.systemDefault().id,
+            zoneId = zone.id,
             accumulatedMillis = 0L,
             runningSinceElapsed = now.elapsedMillis,
             runningSinceWall = now.wallMillis,
             bootCount = now.bootCount,
             planId = planId,
+            taskTitle = title,
             pomodoro = pomodoro?.let { PomodoroProgress(it.workMinutes, it.shortMinutes, it.longMinutes, it.rounds) },
         )
         timer.insertActive(draft)
@@ -140,6 +148,7 @@ internal class TimerRepository(
             startedAtMillis = draft.startedAtMillis,
             endedAtMillis = end,
             planId = draft.planId,
+            taskTitle = draft.taskTitle,
             pomodoroRounds = progress?.let { state ->
                 state.completedRounds + if (!state.ready && state.phase == PomodoroPhase.Work &&
                     draft.remainingAt(now) == 0L) 1 else 0
@@ -171,7 +180,7 @@ internal class TimerRepository(
                 timer.updateSession(current.copy(day = date.toEpochDay(), durationMillis = durationMillis))
             } else {
                 val habit = requireNotNull(habits.find(habitId))
-                require(!habit.archived && habit.targetMinutes != null)
+                require(!habit.archived && habit.targetMinutes != null && !habits.isPaused(habitId, date.toEpochDay()))
                 val id = UUID.randomUUID().toString()
                 timer.insertSession(FocusSession(id, date.toEpochDay(), durationMillis, null, now().wallMillis))
                 timer.linkHabits(listOf(SessionHabit(id, habitId)))

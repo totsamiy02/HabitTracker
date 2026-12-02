@@ -59,6 +59,7 @@ data class DayPlan(
     @ColumnInfo(defaultValue = "0") val repeatMask: Int = 0,
     val reminderMinutes: Int? = null,
     val endsBefore: Long? = null,
+    val focusTaskId: Long? = null,
 )
 
 internal data class CalendarSession(
@@ -88,6 +89,9 @@ internal data class CalendarDay(
 internal interface CalendarDao {
     @Query("SELECT * FROM day_plans WHERE id = :id")
     suspend fun find(id: Long): DayPlan?
+
+    @Query("SELECT * FROM day_plans WHERE focusTaskId = :task AND day = :day AND minuteOfDay = :minute LIMIT 1")
+    suspend fun findTaskFocus(task: Long, day: Long, minute: Int): DayPlan?
 
     @Query("SELECT * FROM day_plans WHERE id = :id")
     fun observePlan(id: Long): Flow<DayPlan?>
@@ -130,10 +134,10 @@ internal interface CalendarDao {
 
     @Query(
         """
-        SELECT habits.* FROM habit_completions
-        JOIN habits ON habits.id = habit_completions.habitId
-        WHERE habit_completions.day = :day
-        ORDER BY habits.id
+        SELECT * FROM habits WHERE id IN (
+            SELECT habitId FROM habit_completions WHERE day = :day
+            UNION SELECT habitId FROM habit_day_logs WHERE day = :day AND (quantityMet = 1 OR fallbackMet = 1)
+        ) ORDER BY id
         """,
     )
     suspend fun marksOn(day: Long): List<Habit>
@@ -142,6 +146,7 @@ internal interface CalendarDao {
         """
         SELECT day FROM focus_sessions WHERE day BETWEEN :first AND :last
         UNION SELECT day FROM habit_completions WHERE day BETWEEN :first AND :last
+        UNION SELECT day FROM habit_day_logs WHERE day BETWEEN :first AND :last AND (quantityMet = 1 OR fallbackMet = 1)
         """,
     )
     suspend fun entryDates(first: Long, last: Long): List<Long>
@@ -160,6 +165,7 @@ internal class CalendarRepository(private val database: HabitDatabase) {
     fun observeDay(date: LocalDate): Flow<CalendarDay> =
         database.invalidationTracker.createFlow(
             "day_plans", "plan_skips", "focus_sessions", "session_habits", "habit_completions", "habits",
+            "habit_day_logs", "habit_pauses",
         ).map { readDay(date) }
 
     suspend fun readDay(date: LocalDate): CalendarDay = database.withTransaction {

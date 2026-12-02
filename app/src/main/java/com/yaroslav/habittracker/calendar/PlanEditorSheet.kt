@@ -73,7 +73,8 @@ internal fun PlanEditorSheet(
     val selectedHabit = habits.firstOrNull { it.id == habitId }
     var duration by rememberSaveable(initial?.id) { mutableStateOf(initial?.durationMinutes?.toString().orEmpty()) }
     val durationMinutes = duration.toIntOrNull()?.takeIf { it in 1..MAX_PLAN_MINUTES }
-    val durationValid = duration.isBlank() || durationMinutes != null
+    val focusTask = initial?.focusTaskId?.takeIf { selectedHabit == null }
+    val durationValid = if (focusTask != null) durationMinutes in 1..120 else duration.isBlank() || durationMinutes != null
     val movingSeries = initial != null && initial.repeatMask != 0 && scope == PlanEditScope.Following
     val dateValid = !movingSeries || (
         initial != null && day >= initial.day && (initial.endsBefore == null || day < initial.endsBefore)
@@ -178,6 +179,7 @@ internal fun PlanEditorSheet(
                             durationMinutes = durationMinutes,
                             repeatMask = repeatMask,
                             reminderMinutes = reminder,
+                            focusTaskId = focusTask,
                         ))
                     },
                     modifier = Modifier.weight(1.5f),

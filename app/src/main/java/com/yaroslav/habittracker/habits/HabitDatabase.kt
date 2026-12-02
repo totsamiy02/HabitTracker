@@ -18,8 +18,12 @@ import androidx.room.Relation
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import androidx.room.Update
+import androidx.room.Upsert
 import com.yaroslav.habittracker.calendar.CalendarDao
 import com.yaroslav.habittracker.calendar.DayPlan
+import com.yaroslav.habittracker.today.DayFocusDao
+import com.yaroslav.habittracker.today.FocusPin
+import com.yaroslav.habittracker.today.FocusPreset
 import com.yaroslav.habittracker.planning.PlanSkip
 import com.yaroslav.habittracker.settings.RestoreDao
 import com.yaroslav.habittracker.planning.ReminderSnooze
@@ -58,7 +62,12 @@ data class Habit(
     @ColumnInfo(defaultValue = "'$DEFAULT_MOSAIC_TEMPLATE'")
     val mosaicTemplate: String = DEFAULT_MOSAIC_TEMPLATE,
     val reminderMinute: Int? = null,
+    @Embedded(prefix = "quantity_") val quantityGoal: QuantityGoal? = null,
+    @Embedded(prefix = "fallback_") val fallbackRule: FallbackRule? = null,
+    @ColumnInfo(defaultValue = "''") val mosaicOrder: String = "",
 ) {
+    internal val canMarkSimply: Boolean get() = targetMinutes == null && quantityGoal == null
+
     internal val mosaicPattern: MosaicTemplate
         get() = MosaicTemplate.fromId(mosaicTemplate) ?: MosaicTemplate.Square
 
@@ -94,6 +103,10 @@ data class HabitRecord(
         associateBy = Junction(SessionHabit::class, parentColumn = "habitId", entityColumn = "sessionId"),
     )
     val sessions: List<FocusSession>,
+    @Relation(parentColumn = "id", entityColumn = "habitId")
+    val logs: List<HabitDayLog> = emptyList(),
+    @Relation(parentColumn = "id", entityColumn = "habitId")
+    val pauses: List<HabitPause> = emptyList(),
 ) {
     fun progress(day: Long): HabitProgress {
         val minutes = durationsByDay()
@@ -106,9 +119,20 @@ data class HabitRecord(
             weekCompletedDays = completedDates.filterTo(mutableSetOf()) { it in weekStart..weekStart + 6 },
             todayMillis = minutes[day] ?: 0L,
             marks = marks.map { it.day }.sortedDescending(),
+            logs = logs.sortedByDescending { it.day },
+            pauses = pauses.sortedByDescending { it.startDay },
+            today = day,
+            previousScheduledMissed = previousScheduledMissed(day, completedDates),
             sessions = sessions.sortedWith(compareByDescending<FocusSession> { it.day }
                 .thenByDescending { it.endedAtMillis }),
         )
+    }
+
+    private fun previousScheduledMissed(day: Long, completed: Set<Long>): Boolean {
+        val previous = (1L..7L).map { day - it }.firstOrNull {
+            habit.isScheduled(LocalDate.ofEpochDay(it).dayOfWeek) && pauses.none { pause -> pause.covers(it) }
+        } ?: return false
+        return previous !in completed && completed.any { it < previous }
     }
 
     private fun durationsByDay(): Map<Long, Long> =
@@ -118,6 +142,7 @@ data class HabitRecord(
 
     private fun completedDates(minutes: Map<Long, Long>): Set<Long> {
         val completedDates = marks.mapTo(mutableSetOf()) { it.day }
+        logs.filter { it.completed }.mapTo(completedDates) { it.day }
         habit.targetMinutes?.let { goal ->
             for ((date, duration) in minutes) {
                 if (duration >= goal * MILLIS_PER_MINUTE) completedDates.add(date)
@@ -135,7 +160,14 @@ data class HabitProgress(
     val marks: List<Long> = emptyList(),
     val sessions: List<FocusSession> = emptyList(),
     val weekCompletedDays: Set<Long> = emptySet(),
-)
+    val logs: List<HabitDayLog> = emptyList(),
+    val pauses: List<HabitPause> = emptyList(),
+    val today: Long = 0L,
+    val previousScheduledMissed: Boolean = false,
+) {
+    val pauseToday: HabitPause? get() = pauses.firstOrNull { it.covers(today) }
+    val logToday: HabitDayLog? get() = logs.firstOrNull { it.day == today }
+}
 
 data class HabitSnapshot(
     val habits: List<Habit>,
@@ -151,6 +183,10 @@ data class HabitSnapshot(
     val projects: List<TaskProject> = emptyList(),
     val steps: List<TaskStep> = emptyList(),
     val shiftReminders: List<ShiftReminder> = emptyList(),
+    val habitLogs: List<HabitDayLog> = emptyList(),
+    val habitPauses: List<HabitPause> = emptyList(),
+    val focusPins: List<FocusPin> = emptyList(),
+    val focusPresets: List<FocusPreset> = emptyList(),
 )
 
 @Dao
@@ -188,6 +224,42 @@ interface HabitDao {
 
     @Query("UPDATE habits SET reminderMinute = :minute WHERE id = :id AND archived = 0")
     suspend fun setReminder(id: Long, minute: Int?): Int
+
+    @Query("UPDATE habits SET mosaicOrder = :order WHERE id = :id AND archived = 0")
+    suspend fun setMosaicOrder(id: Long, order: String): Int
+
+    @Query("SELECT * FROM habit_day_logs WHERE habitId = :id AND day = :day")
+    suspend fun dayLog(id: Long, day: Long): HabitDayLog?
+
+    @Upsert
+    suspend fun putDayLog(log: HabitDayLog)
+
+    @Delete
+    suspend fun deleteDayLog(log: HabitDayLog)
+
+    @Query("SELECT * FROM habit_pauses WHERE habitId = :id ORDER BY startDay")
+    suspend fun pauses(id: Long): List<HabitPause>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM habit_pauses WHERE habitId = :id AND :day BETWEEN startDay AND endDay)")
+    suspend fun isPaused(id: Long, day: Long): Boolean
+
+    @Query("DELETE FROM habit_pauses WHERE habitId = :id")
+    suspend fun clearPauses(id: Long)
+
+    @Insert
+    suspend fun insertPauses(pauses: List<HabitPause>)
+
+    @Query("SELECT * FROM habit_day_logs ORDER BY habitId, day")
+    suspend fun allDayLogs(): List<HabitDayLog>
+
+    @Query("SELECT * FROM habit_pauses ORDER BY habitId, startDay")
+    suspend fun allPauses(): List<HabitPause>
+
+    @Query("SELECT * FROM focus_pins ORDER BY day, position")
+    suspend fun allFocusPins(): List<FocusPin>
+
+    @Query("SELECT * FROM focus_presets ORDER BY dayType")
+    suspend fun allFocusPresets(): List<FocusPreset>
 
     @Query("SELECT * FROM habits WHERE archived = 0 AND reminderMinute IS NOT NULL")
     suspend fun reminderHabits(): List<Habit>
@@ -227,7 +299,7 @@ interface HabitDao {
     suspend fun markSeveral(habitIds: Set<Long>, day: Long) {
         for (id in habitIds) {
             val habit = find(id) ?: continue
-            if (!habit.archived && habit.targetMinutes == null) mark(HabitCompletion(id, day))
+            if (!habit.archived && habit.canMarkSimply && !isPaused(id, day)) mark(HabitCompletion(id, day))
         }
     }
 
@@ -280,6 +352,7 @@ interface HabitDao {
     suspend fun snapshot() = HabitSnapshot(
         allHabits(), allCompletions(), allSessions(), allLinks(), allPlans(), allSkips(), allTasks(),
         allShifts(), allTemplates(), allWorkCycles(), allProjects(), allTaskSteps(), allShiftReminders(),
+        allDayLogs(), allPauses(), allFocusPins(), allFocusPresets(),
     )
 }
 
@@ -289,13 +362,14 @@ interface HabitDao {
         ActiveTimer::class, DayPlan::class, PlanSkip::class, ChecklistTask::class,
         WorkShift::class, ShiftTemplate::class, WorkCycle::class,
         TaskProject::class, TaskStep::class, ShiftReminder::class, ReminderSnooze::class,
+        HabitDayLog::class, HabitPause::class, FocusPin::class, FocusPreset::class,
     ],
-    version = 10,
+    version = 11,
     autoMigrations = [
         AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3),
         AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6),
         AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8), AutoMigration(from = 8, to = 9),
-        AutoMigration(from = 9, to = 10),
+        AutoMigration(from = 9, to = 10), AutoMigration(from = 10, to = 11),
     ],
 )
 abstract class HabitDatabase : RoomDatabase() {
@@ -306,4 +380,5 @@ abstract class HabitDatabase : RoomDatabase() {
     internal abstract fun work(): WorkDao
     internal abstract fun restore(): RestoreDao
     internal abstract fun snoozes(): ReminderSnoozeDao
+    internal abstract fun dayFocus(): DayFocusDao
 }

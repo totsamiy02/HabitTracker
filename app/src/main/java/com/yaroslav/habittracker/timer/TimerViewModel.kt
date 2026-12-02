@@ -98,7 +98,7 @@ internal class TimerViewModel(application: Application) : AndroidViewModel(appli
     fun start(request: TimerStartRequest) = operate {
         saved = null
         confirmFromNotification = false
-        val timer = repository.start(request.limitMillis, request.habitIds, request.planId, request.pomodoro)
+        val timer = repository.start(request.limitMillis, request.habitIds, request.planId, request.pomodoro, request.taskTitle)
         if (timer.pomodoro != null) TimerRuntime.dismissPhaseNotification(app)
         TimerRuntime.synchronizeAlarm(app, timer, now())
         TimerRuntime.monitor(app)

@@ -50,7 +50,7 @@ internal fun MosaicPickerScreen(
     var selectedId by rememberSaveable(progress.habit.id) { mutableStateOf(current.id) }
     val selected = MosaicTemplate.fromId(selectedId) ?: current
     val enabled = !writing && !progress.habit.archived
-    val layout = mosaicLayout(progress.completedDays, selected)
+    val layout = progress.mosaicLayout(selected)
     val colors = MaterialTheme.colorScheme
 
     Column(Modifier.fillMaxSize()) {

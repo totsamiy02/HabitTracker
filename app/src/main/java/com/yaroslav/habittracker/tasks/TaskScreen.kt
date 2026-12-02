@@ -14,6 +14,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -287,6 +288,9 @@ internal fun TaskDetailsScreen(
     loaded: TaskState.Ready,
     model: TaskViewModel,
     today: LocalDate,
+    startFocus: (() -> Unit)?,
+    planFocus: () -> Unit,
+    canStartFocus: Boolean,
     edit: () -> Unit,
 ) {
     val task = record.task
@@ -343,6 +347,14 @@ internal fun TaskDetailsScreen(
             }
         }
         if (model.failed) TaskSaveError()
+        if (!task.done) {
+            startFocus?.let { start ->
+                FilledTonalButton(start, Modifier.fillMaxWidth(), enabled = canStartFocus) {
+                    Text(stringResource(R.string.pomodoro))
+                }
+            }
+            OutlinedButton(planFocus, Modifier.fillMaxWidth()) { Text(stringResource(R.string.day_focus_plan)) }
+        }
         Button({ model.toggle(task) }, Modifier.fillMaxWidth(), enabled = !model.busy) {
             Text(stringResource(if (task.done) R.string.task_reopen else R.string.task_complete))
         }

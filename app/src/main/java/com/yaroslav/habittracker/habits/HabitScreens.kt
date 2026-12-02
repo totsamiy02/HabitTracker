@@ -145,7 +145,7 @@ internal fun HabitDayProgress(progress: HabitProgress) {
 @Composable
 internal fun BulkMarkScreen(state: HabitsState.Loaded, writing: Boolean, save: (Set<Long>) -> Unit) {
     var selected by rememberSaveable { mutableStateOf(longArrayOf()) }
-    val candidates = state.scheduled.filter { it.habit.targetMinutes == null && !it.completedToday }
+    val candidates = state.scheduled.filter { it.habit.canMarkSimply && !it.completedToday }
     val eligible = candidates.map { it.habit.id }.toSet()
     val valid = selected.filter { it in eligible }.toSet()
     ScreenContent {
@@ -183,6 +183,13 @@ internal fun HabitDetailsScreen(
     restore: () -> Unit,
     saveWeekly: (Int?, () -> Unit) -> Unit,
     changeMosaic: () -> Unit,
+    arrangeMosaic: () -> Unit,
+    placeCell: (Long) -> Unit,
+    flexibleSettings: () -> Unit,
+    editPause: (Long?) -> Unit,
+    cancelPause: (Long) -> Unit,
+    recordQuantity: (Int, Boolean) -> Unit,
+    markFallback: (Boolean) -> Unit,
     changeReminder: () -> Unit,
     markToday: () -> Unit,
     undoToday: () -> Unit,
@@ -190,9 +197,12 @@ internal fun HabitDetailsScreen(
     addTime: () -> Unit,
     history: () -> Unit,
 ) {
-    val layout = progress.mosaicLayout()
     val timed = progress.habit.targetMinutes != null
     val archived = progress.habit.archived
+    val paused = progress.pauseToday != null
+    val simple = progress.habit.canMarkSimply
+    val canChoose = !archived && !paused && simple && !progress.completedToday
+    val layout = progress.mosaicLayout(allowNext = canChoose)
 
     ScreenContent {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -214,7 +224,7 @@ internal fun HabitDetailsScreen(
                 Text(stringResource(R.string.habit_archive_summary), Modifier.padding(14.dp))
             }
         } else {
-            if (timed) HabitDayProgress(progress)
+            if (timed && !paused) HabitDayProgress(progress)
             WeeklyGoalCard(progress, date, writing, saveWeekly)
             OutlinedButton(changeReminder, Modifier.fillMaxWidth(), enabled = !writing) {
                 val minute = progress.habit.reminderMinute
@@ -267,11 +277,17 @@ internal fun HabitDetailsScreen(
                 Mosaic(
                     completedDays = progress.completedDays,
                     modifier = Modifier.widthIn(max = minOf(51.dp * layout.side, 400.dp)).fillMaxWidth(),
-                    highlightNext = !archived && !timed && !progress.completedToday && layout.capacity > progress.completedDays,
+                    highlightNext = canChoose,
                     emphasizeLast = !archived && progress.completedToday,
-                    onMarkToday = if (archived || writing || timed || progress.completedToday) null else markToday,
+                    onMarkToday = if (canChoose && !writing) markToday else null,
                     layout = layout,
+                    onCellTap = if (canChoose && !writing) {
+                        { cell -> if (layout.earningAt(cell) > progress.completedDays) placeCell(cell) }
+                    } else null,
                 )
+                if (!archived && (progress.completedDays > 0 || canChoose)) {
+                    TextButton(arrangeMosaic, enabled = !writing) { Text(stringResource(R.string.mosaic_arrange)) }
+                }
             }
         }
 
@@ -291,22 +307,34 @@ internal fun HabitDetailsScreen(
             }
         }
 
+        if (!archived && !paused) {
+            progress.habit.quantityGoal?.let { HabitQuantityCard(progress, it, writing, recordQuantity) }
+            progress.habit.fallbackRule?.let { HabitFallbackCard(progress, it, writing, markFallback) }
+        }
         if (archived) {
             Button(restore, Modifier.fillMaxWidth(), enabled = !writing) { Text(stringResource(R.string.habit_archive_restore)) }
+        } else if (paused) {
+            HabitPauseCard(progress, writing, editPause, cancelPause)
         } else if (timed) {
             Button(openTimer, Modifier.fillMaxWidth()) { Text(stringResource(R.string.timer_start_from_habit)) }
             OutlinedButton(addTime, Modifier.fillMaxWidth()) { Text(stringResource(R.string.add_time)) }
-        } else if (progress.completedToday) {
+        } else if (simple && progress.today in progress.marks) {
             OutlinedButton(undoToday, Modifier.fillMaxWidth(), enabled = !writing) {
                 Text(stringResource(R.string.habit_undo))
             }
-        } else {
+        } else if (canChoose) {
             if (layout.capacity > progress.completedDays) {
-                Text(stringResource(R.string.habit_mark_hint), Modifier.fillMaxWidth(),
+                Text(stringResource(R.string.mosaic_arrange_mark), Modifier.fillMaxWidth(),
                     textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Button(markToday, Modifier.fillMaxWidth(), enabled = !writing) {
                 Text(stringResource(R.string.habit_mark_today))
+            }
+        }
+        if (!archived) {
+            if (!paused) HabitPauseCard(progress, writing, editPause, cancelPause)
+            OutlinedButton(flexibleSettings, Modifier.fillMaxWidth(), enabled = !writing) {
+                Text(stringResource(R.string.habit_flex_settings))
             }
         }
         FilledTonalButton(history, Modifier.fillMaxWidth()) { Text(stringResource(R.string.habit_history)) }

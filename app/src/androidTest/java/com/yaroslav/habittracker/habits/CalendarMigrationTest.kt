@@ -330,6 +330,36 @@ class CalendarMigrationTest {
         Unit
     }
 
+    @Test
+    fun versionTenPreservesHabitMosaicAndRemindersWithNewDefaults() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "flex-habit-migration-${UUID.randomUUID()}.db"
+        try {
+            context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { old ->
+                createSchema(old, readSchema(10), 10)
+                old.execSQL("INSERT INTO habits (id, name, description, mosaicTemplate, reminderMinute) VALUES (9, 'Reading', '', 'heart', 720)")
+                old.execSQL("INSERT INTO habit_completions (habitId, day) VALUES (9, 20000)")
+            }
+            val database = Room.databaseBuilder(context, HabitDatabase::class.java, name).build()
+            try {
+                val snapshot = database.habits().snapshot()
+                val habit = snapshot.habits.single()
+                assertEquals("heart", habit.mosaicTemplate)
+                assertEquals(720, habit.reminderMinute)
+                assertEquals("", habit.mosaicOrder)
+                assertNull(habit.quantityGoal)
+                assertNull(habit.fallbackRule)
+                assertEquals(20_000L, snapshot.completions.single().day)
+                assertTrue(snapshot.habitLogs.isEmpty() && snapshot.focusPins.isEmpty())
+            } finally {
+                database.close()
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+        Unit
+    }
+
     private fun readSchema(version: Int): JSONObject {
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
         val schemaPath = "com.yaroslav.habittracker.habits.HabitDatabase/$version.json"

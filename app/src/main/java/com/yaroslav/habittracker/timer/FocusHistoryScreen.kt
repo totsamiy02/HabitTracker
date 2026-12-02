@@ -39,6 +39,7 @@ internal fun FocusRecordCard(session: FocusSession, open: () -> Unit) {
                 Text(calendarDateLabel(LocalDate.ofEpochDay(session.day)), Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
                 Text(clockText(session.durationMillis))
             }
+            session.taskTitle?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
             if (session.pomodoroRounds != null) {
                 Text(stringResource(R.string.pomodoro), style = MaterialTheme.typography.bodySmall)
             }
@@ -81,6 +82,7 @@ internal fun FocusEntryScreen(state: FocusHistory, id: String, model: TimerViewM
                     Text(stringResource(R.string.focus_entry_missing))
                 } else {
                     Text(calendarDateLabel(LocalDate.ofEpochDay(session.day)), style = MaterialTheme.typography.titleLarge)
+                    session.taskTitle?.let { Text(it, style = MaterialTheme.typography.titleMedium) }
                     Text(stringResource(R.string.timer_saved_time, clockText(session.durationMillis)))
                     session.pomodoroRounds?.let { Text(stringResource(R.string.pomodoro_round_count, it)) }
                     FocusNoteCard(model, session)

@@ -95,12 +95,20 @@ internal class EntryReminders(private val context: Context, private val database
         val date = maxOf(after.toLocalDate(), now.toLocalDate())
         val alerts = mutableListOf<EntryAlert>()
         for (habit in habits.reminderHabits()) {
-            for (offset in 0L..7L) {
-                val on = date.plusDays(offset)
-                val entry = habit.alert(on, now.zone)?.let(::applySnooze) ?: continue
-                if (entry.atMillis <= cutoff || completed(habit, entry.ref.day)) continue
-                alerts += entry
-                break
+            val pauses = habits.pauses(habit.id)
+            var day = date.toEpochDay()
+            while (day in taskDays) {
+                val pause = pauses.firstOrNull { it.covers(day) }
+                if (pause != null) {
+                    day = pause.endDay + 1
+                    continue
+                }
+                val entry = habit.alert(LocalDate.ofEpochDay(day), now.zone)?.let(::applySnooze)
+                if (entry != null && entry.atMillis > cutoff && !completed(habit, day)) {
+                    alerts += entry
+                    break
+                }
+                day++
             }
         }
         alerts += tasks.reminderTasks().mapNotNull { it.alert(now.zone)?.let(::applySnooze) }
@@ -118,7 +126,7 @@ internal class EntryReminders(private val context: Context, private val database
         val minute = reminderMinute ?: return null
         if (archived || date.toEpochDay() !in taskDays || !isScheduled(date.dayOfWeek)) return null
         val at = date.millisAt(minute, zone)
-        return EntryAlert(ReminderRef(EntryKind.Habit, id, date.toEpochDay(), at), name, targetMinutes == null)
+        return EntryAlert(ReminderRef(EntryKind.Habit, id, date.toEpochDay(), at), name, canMarkSimply)
     }
 
     private fun ChecklistTask.alert(zone: ZoneId): EntryAlert? {
@@ -142,15 +150,20 @@ internal class EntryReminders(private val context: Context, private val database
         )
     }
 
-    private suspend fun completed(habit: Habit, day: Long): Boolean =
-        habits.hasMark(habit.id, day) || habit.targetMinutes?.let {
-            habits.trackedMillis(habit.id, day) >= it * 60_000L
-        } == true
+    private suspend fun completed(habit: Habit, day: Long): Boolean {
+        val log = habits.dayLog(habit.id, day)
+        return log?.completed == true || (habit.quantityGoal?.upperLimit == true && log?.limitConfirmed == true) ||
+            habits.hasMark(habit.id, day) || habit.targetMinutes?.let {
+                habits.trackedMillis(habit.id, day) >= it * 60_000L
+            } == true
+    }
 
     private suspend fun existing(ref: ReminderRef, now: ZonedDateTime): EntryAlert? {
         val candidate = when (ref.kind) {
             EntryKind.Habit -> habits.find(ref.itemId)?.let { habit ->
-                habit.alert(ref.date, now.zone)?.takeIf { ref.date == now.toLocalDate() && !completed(habit, ref.day) }
+                habit.alert(ref.date, now.zone)?.takeIf {
+                    ref.date == now.toLocalDate() && !habits.isPaused(habit.id, ref.day) && !completed(habit, ref.day)
+                }
             }
             EntryKind.Task -> tasks.find(ref.itemId)?.alert(now.zone)
             EntryKind.Shift -> {

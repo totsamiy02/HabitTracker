@@ -13,6 +13,17 @@ import com.yaroslav.habittracker.habits.DEFAULT_MOSAIC_TEMPLATE
 import com.yaroslav.habittracker.habits.Habit
 import com.yaroslav.habittracker.habits.HabitCompletion
 import com.yaroslav.habittracker.habits.HabitSnapshot
+import com.yaroslav.habittracker.habits.FallbackRule
+import com.yaroslav.habittracker.habits.HabitDayLog
+import com.yaroslav.habittracker.habits.HabitPause
+import com.yaroslav.habittracker.habits.HABIT_RULE_LIMIT
+import com.yaroslav.habittracker.habits.HABIT_UNIT_LIMIT
+import com.yaroslav.habittracker.habits.MAX_HABIT_QUANTITY
+import com.yaroslav.habittracker.habits.MosaicOrder
+import com.yaroslav.habittracker.habits.QuantityGoal
+import com.yaroslav.habittracker.today.FocusPin
+import com.yaroslav.habittracker.today.FocusPreset
+import com.yaroslav.habittracker.today.MAX_FOCUS_PINS
 import com.yaroslav.habittracker.habits.INITIAL_MOSAIC_SIDE
 import com.yaroslav.habittracker.habits.MosaicTemplate
 import com.yaroslav.habittracker.planning.MAX_PLAN_MINUTES
@@ -45,7 +56,7 @@ import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal const val BACKUP_FORMAT = 10
+internal const val BACKUP_FORMAT = 11
 private const val MAX_BACKUP_BYTES = 8L * 1024 * 1024
 private const val MAX_JSON_DEPTH = 16
 
@@ -103,7 +114,17 @@ internal fun readBackup(input: InputStream): BackupPayload {
                 DEFAULT_MOSAIC_TEMPLATE
             },
             reminderMinute = if (version >= 10L) habit.optionalInt("reminderMinute", 0..1439) else null,
-        )
+            mosaicOrder = if (version >= 11L) habit.string("mosaicOrder").also {
+                verify(MosaicOrder.decode(it) != null)
+            } else "",
+            quantityGoal = if (version >= 11L) habit.required("quantityGoal")?.objectValue()?.let {
+                QuantityGoal(it.int("amount", 0..MAX_HABIT_QUANTITY), it.title("unit", HABIT_UNIT_LIMIT), it.flag("upperLimit"))
+                    .also { goal -> verify(goal.isValid()) }
+            } else null,
+            fallbackRule = if (version >= 11L) habit.required("fallbackRule")?.objectValue()?.let {
+                FallbackRule(it.title("condition", HABIT_RULE_LIMIT), it.title("action", HABIT_RULE_LIMIT), it.flag("counts"))
+            } else null,
+        ).also { verify(it.quantityGoal == null || it.targetMinutes == null) }
     }
     val habitIds = unique(habits.map(Habit::id))
     val completions = root.objects("completions").map { mark ->
@@ -124,7 +145,11 @@ internal fun readBackup(input: InputStream): BackupPayload {
                 verify(it in REMINDER_OFFSETS)
             } else null,
             endsBefore = if (version >= 4L) plan.optionalDate("endsBefore") else null,
-        ).also { verify(it.endsBefore == null || (it.repeatMask != 0 && it.endsBefore >= it.day)) }
+            focusTaskId = if (version >= 11L) plan.optionalId("focusTaskId") else null,
+        ).also {
+            verify(it.endsBefore == null || (it.repeatMask != 0 && it.endsBefore >= it.day))
+            verify(it.focusTaskId == null || (it.habitId == null && (it.durationMinutes ?: 0) in 1..120))
+        }
     } else emptyList()
     val planIds = unique(plans.map(DayPlan::id))
     val plansById = plans.associateBy(DayPlan::id)
@@ -149,6 +174,7 @@ internal fun readBackup(input: InputStream): BackupPayload {
                 verify(note.length <= FOCUS_NOTE_LIMIT)
                 note
             } else null,
+            taskTitle = if (version >= 11L) session.optionalText("taskTitle", TASK_TITLE_LIMIT) else null,
             pomodoroRounds = if (version >= 8L) session.required("pomodoroRounds")
                 ?.asNumber()?.checkedInt(0..POMODORO_MAX_ROUNDS) else null,
         )
@@ -251,11 +277,49 @@ internal fun readBackup(input: InputStream): BackupPayload {
     } else emptyList()
     unique(shiftReminders.map { it.cycle to it.key })
 
+    val habitLogs = if (version >= 11L) root.objects("habitLogs").map { log ->
+        HabitDayLog(
+            habitId = log.id("habitId").relatedTo(habitIds),
+            day = log.date("date"),
+            quantity = log.optionalInt("quantity", 0..MAX_HABIT_QUANTITY),
+            quantityUnit = log.optionalText("quantityUnit", HABIT_UNIT_LIMIT),
+            quantityMet = log.required("quantityMet")?.let { it as? Boolean ?: throw InvalidBackup() },
+            limitConfirmed = log.flag("limitConfirmed"),
+            fallback = log.optionalText("fallback", HABIT_RULE_LIMIT),
+            fallbackMet = log.flag("fallbackMet"),
+        ).also { verify(it.isValid()) }
+    } else emptyList()
+    unique(habitLogs.map { it.habitId to it.day })
+
+    val habitPauses = if (version >= 11L) root.objects("habitPauses").map { pause ->
+        HabitPause(pause.id("habitId").relatedTo(habitIds), pause.date("start"), pause.date("end"))
+            .also { verify(it.isValid()) }
+    } else emptyList()
+    for (group in habitPauses.groupBy { it.habitId }.values) {
+        verify(group.sortedBy { it.startDay }.zipWithNext().all { (before, after) -> before.endDay < after.startDay })
+    }
+
+    val focusPins = if (version >= 11L) root.objects("focusPins").map { pin ->
+        FocusPin(pin.date("date"), pin.id("taskId").relatedTo(taskIds), pin.int("position", 0 until MAX_FOCUS_PINS))
+    } else emptyList()
+    unique(focusPins.map { it.day to it.taskId })
+    unique(focusPins.map { it.day to it.position })
+
+    val focusPresets = if (version >= 11L) root.objects("focusPresets").map { preset ->
+        FocusPreset(preset.string("type"), preset.int("tasks", 1..MAX_FOCUS_PINS), preset.int("minutes", 1..120))
+            .also { verify(it.isValid()) }
+    } else emptyList()
+    unique(focusPresets.map { it.dayType })
+
     return BackupPayload(
         version.toInt(),
         HabitSnapshot(habits, completions, sessions, links, plans, skips, tasks, shifts, templates, cycles,
-            projects, steps, shiftReminders),
+            projects, steps, shiftReminders, habitLogs, habitPauses, focusPins, focusPresets),
     )
+}
+
+private fun Map<*, *>.optionalText(key: String, limit: Int): String? = required(key)?.let {
+    (it as? String ?: throw InvalidBackup()).also { text -> verify(text.isNotBlank() && text.length <= limit) }
 }
 
 private fun Map<*, *>.flag(key: String): Boolean = required(key) as? Boolean ?: throw InvalidBackup()

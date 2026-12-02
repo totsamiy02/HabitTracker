@@ -11,6 +11,8 @@ import androidx.room.withTransaction
 import com.yaroslav.habittracker.HabitTrackerApplication
 import com.yaroslav.habittracker.R
 import com.yaroslav.habittracker.calendar.DayPlan
+import com.yaroslav.habittracker.today.FocusPreset
+import com.yaroslav.habittracker.today.DayFocusRepository
 import com.yaroslav.habittracker.timer.MAX_SESSION_MINUTES
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
@@ -31,6 +33,9 @@ internal sealed interface Screen {
     data class HabitEditor(val id: Long? = null) : Screen
     data class HabitDetails(val id: Long) : Screen
     data class MosaicPicker(val id: Long) : Screen
+    data class MosaicArrange(val id: Long) : Screen
+    data class HabitFlex(val id: Long) : Screen
+    data class HabitPauseEditor(val id: Long, val start: Long? = null) : Screen
     data class HabitReminder(val id: Long) : Screen
     data class TaskDetails(val id: Long) : Screen
     data class TaskEditor(val id: Long? = null, val projectId: Long? = null) : Screen
@@ -46,6 +51,9 @@ internal sealed interface Screen {
     data object Restore : Screen
     data object Week : Screen
     data object FocusHistory : Screen
+    data object FocusPins : Screen
+    data object FocusTemplates : Screen
+    data class PlanTaskFocus(val taskId: Long) : Screen
     data class FocusEntry(val id: String) : Screen
 }
 
@@ -54,13 +62,17 @@ internal sealed interface HabitsState {
     data object Failed : HabitsState
     data class Loaded(val date: LocalDate, val habits: List<HabitProgress>) : HabitsState {
         val active: List<HabitProgress> get() = habits.filterNot { it.habit.archived }
-        val scheduled: List<HabitProgress> get() = active.filter { it.habit.isScheduled(date.dayOfWeek) }
+        val scheduled: List<HabitProgress> get() = active.filter { it.pauseToday == null && it.habit.isScheduled(date.dayOfWeek) }
     }
 }
 
 internal class HabitsViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as HabitTrackerApplication
     private val dao = app.database.habits()
+    private val habitDays = HabitDayRepository(app.database)
+    private val dayFocus = DayFocusRepository(app.database)
+
+    fun observeDayFocus(day: Long) = dayFocus.observe(day)
     private data class DayQuery(val date: LocalDate = LocalDate.now(), val attempt: Int = 0)
     private val dayQuery = MutableStateFlow(DayQuery())
 
@@ -125,6 +137,68 @@ internal class HabitsViewModel(application: Application) : AndroidViewModel(appl
         }
     }
 
+    fun placeMosaicCell(id: Long, day: Long, pattern: MosaicTemplate, from: Long?, to: Long) =
+        write(R.string.habit_save_error) {
+            check(day == LocalDate.now().toEpochDay())
+            habitDays.placeCell(id, day, pattern, from, to)
+        }
+
+    fun saveFlexibleSettings(id: Long, quantity: QuantityGoal?, fallback: FallbackRule?) =
+        write(R.string.habit_save_error) {
+            require(quantity == null || quantity.isValid())
+            require(fallback == null || fallback.isValid())
+            app.database.withTransaction {
+                val previous = requireNotNull(dao.record(id))
+                check(!previous.habit.archived)
+                if (quantity != null && previous.habit.targetMinutes != null) {
+                    for (completed in previous.completedDates()) dao.mark(HabitCompletion(id, completed))
+                }
+                dao.update(previous.habit.copy(
+                    quantityGoal = quantity,
+                    fallbackRule = fallback,
+                    targetMinutes = if (quantity == null) previous.habit.targetMinutes else null,
+                ))
+            }
+            if (screen == Screen.HabitFlex(id)) goBack()
+        }
+
+    fun setQuantity(id: Long, day: Long, count: Int, confirm: Boolean) = write(R.string.habit_save_error) {
+        check(day == LocalDate.now().toEpochDay())
+        habitDays.recordQuantity(id, day, count, confirm)
+    }
+
+    fun setFallback(id: Long, day: Long, mark: Boolean) = write(R.string.habit_save_error) {
+        check(day == LocalDate.now().toEpochDay())
+        habitDays.recordFallback(id, day, mark)
+    }
+
+    fun savePause(pause: HabitPause, replacing: Long?) = write(R.string.habit_save_error) {
+        habitDays.savePause(pause, LocalDate.now().toEpochDay(), replacing)
+        if (screen == Screen.HabitPauseEditor(pause.habitId, replacing)) goBack()
+    }
+
+    fun cancelPause(id: Long, start: Long) = write(R.string.habit_save_error) {
+        habitDays.cancelPause(id, start, LocalDate.now().toEpochDay())
+    }
+
+    fun saveFocusPins(day: Long, ids: List<Long>) = write(R.string.day_focus_save_error) {
+        check(day == LocalDate.now().toEpochDay())
+        dayFocus.savePins(day, ids)
+        if (screen == Screen.FocusPins) goBack()
+    }
+
+    fun saveFocusTemplates(presets: List<FocusPreset>) = write(R.string.day_focus_save_error) {
+        dayFocus.saveTemplates(presets)
+        if (screen == Screen.FocusTemplates) goBack()
+    }
+
+    fun scheduleTaskFocus(taskId: Long, day: Long, minute: Int) = write(R.string.day_focus_save_error) {
+        check(day >= LocalDate.now().toEpochDay())
+        dayFocus.schedule(taskId, day, minute)
+        if (screen == Screen.PlanTaskFocus(taskId)) goBack()
+        showNotice(R.string.day_focus_planned)
+    }
+
     fun setReminder(id: Long, minute: Int?) = write(R.string.habit_save_error) {
         require(minute == null || minute in 0..1439)
         check(dao.setReminder(id, minute) == 1)
@@ -173,6 +247,7 @@ internal class HabitsViewModel(application: Application) : AndroidViewModel(appl
                         description = habit.description,
                         weekdays = habit.weekdays,
                         targetMinutes = habit.targetMinutes,
+                        quantityGoal = if (habit.targetMinutes == null) previous.habit.quantityGoal else null,
                     ))
                 }
                 if (screen == editor) goBack()
@@ -198,6 +273,7 @@ internal class HabitsViewModel(application: Application) : AndroidViewModel(appl
         write(R.string.habit_mark_error) {
             app.database.withTransaction {
                 check(dao.find(habitId)?.archived == false)
+                check(!complete || !dao.isPaused(habitId, day))
                 if (!complete) {
                     dao.removeMark(HabitCompletion(habitId, day))
                 } else if (previousDay != null) {

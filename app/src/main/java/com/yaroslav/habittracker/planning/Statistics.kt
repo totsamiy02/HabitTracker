@@ -100,7 +100,7 @@ internal class StatisticsRepository(private val database: HabitDatabase) {
 
     fun observe(range: StatsRange) = database.invalidationTracker.createFlow(
         "work_shifts", "work_cycles", "day_plans", "plan_skips", "focus_sessions",
-        "session_habits", "habit_completions", "habits",
+        "session_habits", "habit_completions", "habit_day_logs", "habits",
     ).map {
         database.withTransaction {
             val days = range.days

@@ -5,8 +5,19 @@ import kotlin.math.sqrt
 
 internal const val INITIAL_MOSAIC_SIDE = 4
 
-internal class MosaicLayout(completedDays: Int, private val template: MosaicTemplate) {
-    private val previousDays = (completedDays.toLong() - 1).coerceAtLeast(0)
+internal class MosaicLayout(
+    completedDays: Int,
+    private val template: MosaicTemplate,
+    private val order: Map<Long, Long> = emptyMap(),
+    allowNext: Boolean = false,
+) {
+    private val farthestFilled = order.entries.filter { it.value <= completedDays }.maxOfOrNull { it.key } ?: 0L
+    private val next = completedDays.toLong() + if (allowNext) 1 else 0
+    private val visibleThrough = maxOf(next, farthestFilled, if (allowNext) cellFor(next) else 0L)
+    private val previousDays = (visibleThrough - 1).coerceAtLeast(0)
+
+    fun earningAt(cell: Long): Long = order[cell] ?: cell
+    fun cellFor(earning: Long): Long = order.entries.firstOrNull { it.value == earning }?.key ?: earning
     private val scale = sqrt((previousDays / template.initialCapacity).toDouble()).toInt() + 1
     val side: Int = if (template == MosaicTemplate.Square) {
         max(INITIAL_MOSAIC_SIDE, sqrt(previousDays.toDouble()).toInt() + 1)
@@ -49,4 +60,7 @@ internal fun mosaicLayout(
     template: MosaicTemplate = MosaicTemplate.Square,
 ): MosaicLayout = MosaicLayout(completedDays, template)
 
-internal fun HabitProgress.mosaicLayout(): MosaicLayout = mosaicLayout(completedDays, habit.mosaicPattern)
+internal fun HabitProgress.mosaicLayout(
+    pattern: MosaicTemplate = habit.mosaicPattern,
+    allowNext: Boolean = false,
+): MosaicLayout = MosaicLayout(completedDays, pattern, habit.cellOrder().forPattern(pattern), allowNext)

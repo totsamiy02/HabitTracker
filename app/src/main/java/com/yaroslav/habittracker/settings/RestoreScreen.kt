@@ -117,6 +117,18 @@ private fun BackupReview(copy: BackupCounts, current: BackupCounts? = null) {
                 ReviewRow(R.string.backup_archived_habits, copy.archivedHabits, current?.archivedHabits)
             }
             ReviewRow(R.string.backup_completions, copy.marks, current?.marks)
+            if (copy.habitLogs > 0 || (current?.habitLogs ?: 0) > 0) {
+                ReviewRow(R.string.habit_flex_title, copy.habitLogs, current?.habitLogs)
+            }
+            if (copy.pauses > 0 || (current?.pauses ?: 0) > 0) {
+                ReviewRow(R.string.habit_pause_title, copy.pauses, current?.pauses)
+            }
+            if (copy.focusPins > 0 || (current?.focusPins ?: 0) > 0) {
+                ReviewRow(R.string.day_focus_pin, copy.focusPins, current?.focusPins)
+            }
+            if (copy.focusTemplates > 0 || (current?.focusTemplates ?: 0) > 0) {
+                ReviewRow(R.string.day_focus_templates, copy.focusTemplates, current?.focusTemplates)
+            }
             ReviewRow(R.string.backup_sessions, copy.sessions, current?.sessions)
             ReviewRow(R.string.calendar_backup_plans, copy.plans, current?.plans)
             ReviewRow(R.string.task_tab, copy.tasks, current?.tasks)

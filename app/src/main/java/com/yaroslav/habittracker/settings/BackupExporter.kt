@@ -36,6 +36,13 @@ internal fun HabitSnapshot.toBackupDocument(): String {
             put("weeklyGoal", habit.weeklyGoal ?: JSONObject.NULL)
             put("mosaicTemplate", habit.mosaicPattern.id)
             put("reminderMinute", habit.reminderMinute ?: JSONObject.NULL)
+            put("mosaicOrder", habit.mosaicOrder)
+            put("quantityGoal", habit.quantityGoal?.let { goal ->
+                JSONObject().put("amount", goal.amount).put("unit", goal.unit).put("upperLimit", goal.upperLimit)
+            } ?: JSONObject.NULL)
+            put("fallbackRule", habit.fallbackRule?.let { rule ->
+                JSONObject().put("condition", rule.condition).put("action", rule.action).put("counts", rule.counts)
+            } ?: JSONObject.NULL)
         })
     }
 
@@ -60,6 +67,7 @@ internal fun HabitSnapshot.toBackupDocument(): String {
             put("planId", session.planId ?: JSONObject.NULL)
             put("note", session.note ?: JSONObject.NULL)
             put("pomodoroRounds", session.pomodoroRounds ?: JSONObject.NULL)
+            put("taskTitle", session.taskTitle ?: JSONObject.NULL)
         })
     }
 
@@ -71,6 +79,7 @@ internal fun HabitSnapshot.toBackupDocument(): String {
             put("date", LocalDate.ofEpochDay(plan.day).toString())
             put("minuteOfDay", plan.minuteOfDay)
             put("habitId", plan.habitId ?: JSONObject.NULL)
+            put("focusTaskId", plan.focusTaskId ?: JSONObject.NULL)
             put("durationMinutes", plan.durationMinutes ?: JSONObject.NULL)
             put("repeatMask", plan.repeatMask)
             put("reminderMinutes", plan.reminderMinutes ?: JSONObject.NULL)
@@ -174,6 +183,25 @@ internal fun HabitSnapshot.toBackupDocument(): String {
         put("shifts", shiftEntries)
         put("shiftTemplates", templateEntries)
         put("workCycles", cycleEntries)
+        put("habitLogs", JSONArray(habitLogs.map { log ->
+            JSONObject().put("habitId", log.habitId).put("date", LocalDate.ofEpochDay(log.day).toString())
+                .put("quantity", log.quantity ?: JSONObject.NULL).put("quantityUnit", log.quantityUnit ?: JSONObject.NULL)
+                .put("quantityMet", log.quantityMet ?: JSONObject.NULL)
+                .put("limitConfirmed", log.limitConfirmed).put("fallback", log.fallback ?: JSONObject.NULL)
+                .put("fallbackMet", log.fallbackMet)
+        }))
+        put("habitPauses", JSONArray(habitPauses.map { pause ->
+            JSONObject().put("habitId", pause.habitId)
+                .put("start", LocalDate.ofEpochDay(pause.startDay).toString())
+                .put("end", LocalDate.ofEpochDay(pause.endDay).toString())
+        }))
+        put("focusPins", JSONArray(focusPins.map { pin ->
+            JSONObject().put("taskId", pin.taskId).put("date", LocalDate.ofEpochDay(pin.day).toString())
+                .put("position", pin.position)
+        }))
+        put("focusPresets", JSONArray(focusPresets.map { preset ->
+            JSONObject().put("type", preset.dayType).put("tasks", preset.taskCount).put("minutes", preset.workMinutes)
+        }))
     }.toString(2)
 }
 

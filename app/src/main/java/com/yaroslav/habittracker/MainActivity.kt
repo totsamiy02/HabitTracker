@@ -43,6 +43,9 @@ import com.yaroslav.habittracker.habits.HabitActions
 import com.yaroslav.habittracker.habits.HabitDetailsScreen
 import com.yaroslav.habittracker.habits.HabitEditorScreen
 import com.yaroslav.habittracker.habits.MosaicPickerScreen
+import com.yaroslav.habittracker.habits.MosaicArrangeScreen
+import com.yaroslav.habittracker.habits.HabitFlexibleSettings
+import com.yaroslav.habittracker.habits.HabitPauseScreen
 import com.yaroslav.habittracker.habits.HabitProgress
 import com.yaroslav.habittracker.habits.HabitsState
 import com.yaroslav.habittracker.habits.HabitsViewModel
@@ -80,6 +83,11 @@ import com.yaroslav.habittracker.timer.TimerScreen
 import com.yaroslav.habittracker.timer.TimerViewModel
 import com.yaroslav.habittracker.timer.rememberTimerStarter
 import com.yaroslav.habittracker.today.TodayScreen
+import com.yaroslav.habittracker.today.FocusPinsScreen
+import com.yaroslav.habittracker.today.FocusTemplatesScreen
+import com.yaroslav.habittracker.today.PlanTaskFocusScreen
+import com.yaroslav.habittracker.today.dayFocusState
+import com.yaroslav.habittracker.today.taskFocusRequest
 import com.yaroslav.habittracker.ui.AppIcon
 import com.yaroslav.habittracker.ui.ErrorScreen
 import com.yaroslav.habittracker.ui.LoadingScreen
@@ -225,6 +233,9 @@ private fun HabitTrackerApp(
                 is Screen.HabitEditor -> if (screen.id == null) R.string.new_habit else R.string.edit_habit
                 is Screen.HabitDetails -> R.string.habit
                 is Screen.MosaicPicker -> R.string.mosaic_picker
+                is Screen.MosaicArrange -> R.string.mosaic_arrange
+                is Screen.HabitFlex -> R.string.habit_flex_title
+                is Screen.HabitPauseEditor -> R.string.habit_pause_title
                 is Screen.HabitReminder -> R.string.reminders_title
                 is Screen.TaskDetails -> R.string.task_detail_title
                 is Screen.TaskEditor -> if (screen.id == null) R.string.task_new else R.string.task_edit
@@ -240,6 +251,9 @@ private fun HabitTrackerApp(
                 Screen.Restore -> R.string.restore_title
                 Screen.Week -> R.string.stats_title
                 Screen.FocusHistory -> R.string.focus_history
+                Screen.FocusPins -> R.string.day_focus_pin
+                Screen.FocusTemplates -> R.string.day_focus_templates
+                is Screen.PlanTaskFocus -> R.string.day_focus_plan
                 is Screen.FocusEntry -> R.string.focus_entry
             }
             if (title != null) {
@@ -328,7 +342,10 @@ private fun HabitTrackerApp(
                             state = selectedDay,
                             work = work,
                             activeTimer = timerBar,
-                            launchTimer = { plan -> openTimer(plan.habitId, plan) },
+                            launchTimer = { plan ->
+                                if (plan.focusTaskId == null) openTimer(plan.habitId, plan)
+                                else startTimer(taskFocusRequest(plan.title, plan.durationMinutes ?: 25, plan.id))
+                            },
                         )
                     }
                     Tab.Tasks -> {
@@ -368,6 +385,13 @@ private fun HabitTrackerApp(
                         restore = { habits.setArchived(screen.id, false) },
                         saveWeekly = { goal, saved -> habits.setWeeklyGoal(screen.id, goal, saved) },
                         changeMosaic = { habits.open(Screen.MosaicPicker(screen.id)) },
+                        arrangeMosaic = { habits.open(Screen.MosaicArrange(screen.id)) },
+                        placeCell = { cell -> habits.placeMosaicCell(screen.id, progress.today, progress.habit.mosaicPattern, null, cell) },
+                        flexibleSettings = { habits.open(Screen.HabitFlex(screen.id)) },
+                        editPause = { habits.open(Screen.HabitPauseEditor(screen.id, it)) },
+                        cancelPause = { habits.cancelPause(screen.id, it) },
+                        recordQuantity = { count, confirm -> habits.setQuantity(screen.id, progress.today, count, confirm) },
+                        markFallback = { habits.setFallback(screen.id, progress.today, it) },
                         changeReminder = { habits.open(Screen.HabitReminder(screen.id)) },
                         markToday = { habits.markToday(screen.id) },
                         undoToday = { habits.setMark(screen.id, LocalDate.now(), complete = false) },
@@ -379,6 +403,43 @@ private fun HabitTrackerApp(
                 is Screen.HabitReminder -> WhenHabitLoaded(dailyState, screen.id, habits) { _, progress ->
                     HabitReminderScreen(progress.habit, habits.writing) { habits.setReminder(screen.id, it) }
                 }
+                is Screen.MosaicArrange -> WhenHabitLoaded(dailyState, screen.id, habits) { _, progress ->
+                    MosaicArrangeScreen(progress, habits.writing) { from, to ->
+                        habits.placeMosaicCell(screen.id, progress.today, progress.habit.mosaicPattern, from, to)
+                    }
+                }
+                is Screen.HabitFlex -> WhenHabitLoaded(dailyState, screen.id, habits) { _, progress ->
+                    HabitFlexibleSettings(progress, habits.writing) { quantity, fallback ->
+                        habits.saveFlexibleSettings(screen.id, quantity, fallback)
+                    }
+                }
+                is Screen.HabitPauseEditor -> WhenHabitLoaded(dailyState, screen.id, habits) { _, progress ->
+                    HabitPauseScreen(progress, screen.start, habits.writing) { habits.savePause(it, screen.start) }
+                }
+                Screen.FocusPins, Screen.FocusTemplates -> WhenHabitsLoaded(dailyState, habits::retry) { state ->
+                    val day = state.date.toEpochDay()
+                    val focus = dayFocusState(habits, day)
+                    if (focus == null) LoadingScreen()
+                    else if (screen == Screen.FocusTemplates) {
+                        FocusTemplatesScreen(focus, habits.writing, habits::saveFocusTemplates)
+                    } else {
+                        val taskState by tasks.tasks.collectAsStateWithLifecycle()
+                        TaskLoaded(taskState, tasks) { loaded ->
+                            FocusPinsScreen(focus, loaded.items, day, habits.writing) { habits.saveFocusPins(day, it) }
+                        }
+                    }
+                }
+                is Screen.PlanTaskFocus -> {
+                    val taskState by tasks.tasks.collectAsStateWithLifecycle()
+                    val today = (dailyState as? HabitsState.Loaded)?.date ?: LocalDate.now()
+                    TaskLoaded(taskState, tasks) { loaded ->
+                        val task = loaded.items.firstOrNull { it.id == screen.taskId }
+                        if (task == null) ErrorScreen(R.string.task_missing, habits::goBack)
+                        else PlanTaskFocusScreen(task, today, habits) { day, minute ->
+                            habits.scheduleTaskFocus(task.id, day, minute)
+                        }
+                    }
+                }
                 is Screen.TaskDetails, is Screen.TaskEditor, is Screen.TaskProject, Screen.TaskProjects -> {
                     val taskState by tasks.tasks.collectAsStateWithLifecycle()
                     val today = (dailyState as? HabitsState.Loaded)?.date ?: LocalDate.now()
@@ -387,9 +448,17 @@ private fun HabitTrackerApp(
                             is Screen.TaskDetails -> {
                                 val record = loaded.records.firstOrNull { it.task.id == screen.id }
                                 if (record == null) ErrorScreen(R.string.task_missing, habits::goBack)
-                                else TaskDetailsScreen(record, loaded, tasks, today) {
+                                else {
+                                    val focus = dayFocusState(habits, today.toEpochDay())
+                                    TaskDetailsScreen(
+                                        record, loaded, tasks, today,
+                                        startFocus = focus?.let { day -> { startTimer(taskFocusRequest(record.task.title, day.preset.workMinutes)) } },
+                                        planFocus = { habits.open(Screen.PlanTaskFocus(screen.id)) },
+                                        canStartFocus = active == null && !timer.busy,
+                                    ) {
                                     tasks.clearError()
-                                    habits.open(Screen.TaskEditor(id = screen.id))
+                                        habits.open(Screen.TaskEditor(id = screen.id))
+                                    }
                                 }
                             }
                             is Screen.TaskEditor -> {

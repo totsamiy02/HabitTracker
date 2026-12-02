@@ -9,6 +9,10 @@ import com.yaroslav.habittracker.habits.Habit
 import com.yaroslav.habittracker.habits.HabitCompletion
 import com.yaroslav.habittracker.habits.HabitDatabase
 import com.yaroslav.habittracker.habits.HabitSnapshot
+import com.yaroslav.habittracker.habits.HabitDayLog
+import com.yaroslav.habittracker.habits.HabitPause
+import com.yaroslav.habittracker.today.FocusPin
+import com.yaroslav.habittracker.today.FocusPreset
 import com.yaroslav.habittracker.planning.PlanSkip
 import com.yaroslav.habittracker.tasks.ChecklistTask
 import com.yaroslav.habittracker.tasks.TaskProject
@@ -34,8 +38,12 @@ internal data class BackupCounts(
     val projects: Int = 0,
     val steps: Int = 0,
     val reminders: Int = 0,
+    val habitLogs: Int = 0,
+    val pauses: Int = 0,
+    val focusPins: Int = 0,
+    val focusTemplates: Int = 0,
 ) {
-    val hasRecords: Boolean get() = habits + marks + sessions + plans + tasks + shifts + templates + cycles + shiftSkips + projects + steps + reminders > 0
+    val hasRecords: Boolean get() = habits + marks + sessions + plans + tasks + shifts + templates + cycles + shiftSkips + projects + steps + reminders + habitLogs + pauses + focusPins + focusTemplates > 0
 }
 
 internal fun HabitSnapshot.counts() =
@@ -44,6 +52,7 @@ internal fun HabitSnapshot.counts() =
         shifts.count { !it.cancelled }, templates.size, cycles.size, shifts.count { it.cancelled },
         habits.count { it.archived }, projects.size, steps.size,
         habits.count { it.reminderMinute != null } + tasks.count { it.reminder != null } + shiftReminders.size,
+        habitLogs.size, habitPauses.size, focusPins.size, focusPresets.size,
     )
 
 @Dao
@@ -65,7 +74,11 @@ internal interface RestoreDao {
             (SELECT count(*) FROM task_steps) AS steps,
             ((SELECT count(*) FROM habits WHERE reminderMinute IS NOT NULL) +
                 (SELECT count(*) FROM tasks WHERE reminder_day IS NOT NULL) +
-                (SELECT count(*) FROM shift_reminders)) AS reminders
+                (SELECT count(*) FROM shift_reminders)) AS reminders,
+            (SELECT count(*) FROM habit_day_logs) AS habitLogs,
+            (SELECT count(*) FROM habit_pauses) AS pauses,
+            (SELECT count(*) FROM focus_pins) AS focusPins,
+            (SELECT count(*) FROM focus_presets) AS focusTemplates
         """,
     )
     suspend fun counts(): BackupCounts
@@ -99,6 +112,21 @@ internal interface RestoreDao {
 
     @Query("DELETE FROM work_cycles")
     suspend fun clearCycles()
+
+    @Query("DELETE FROM focus_presets")
+    suspend fun clearFocusPresets()
+
+    @Insert
+    suspend fun insertDayLogs(items: List<HabitDayLog>)
+
+    @Insert
+    suspend fun insertPauses(items: List<HabitPause>)
+
+    @Insert
+    suspend fun insertFocusPins(items: List<FocusPin>)
+
+    @Insert
+    suspend fun insertFocusPresets(items: List<FocusPreset>)
 
     @Insert
     suspend fun insertCycles(items: List<WorkCycle>)
@@ -166,6 +194,7 @@ internal class RestoreRepository(private val database: HabitDatabase) {
         dao.clearShifts()
         dao.clearTemplates()
         dao.clearCycles()
+        dao.clearFocusPresets()
         dao.insertHabits(snapshot.habits)
         dao.insertMarks(snapshot.completions)
         dao.insertPlans(snapshot.plans)
@@ -179,6 +208,10 @@ internal class RestoreRepository(private val database: HabitDatabase) {
         dao.insertShifts(snapshot.shifts)
         dao.insertTemplates(snapshot.templates)
         dao.insertCycles(snapshot.cycles)
+        dao.insertDayLogs(snapshot.habitLogs)
+        dao.insertPauses(snapshot.habitPauses)
+        dao.insertFocusPins(snapshot.focusPins)
+        dao.insertFocusPresets(snapshot.focusPresets)
         RestoreResult.Applied
     }
 }

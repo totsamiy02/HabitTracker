@@ -98,7 +98,7 @@ internal fun ActiveTimerBar(
 ) {
     val now = timerReading(model, timer)
     val duration = timer.remainingAt(now) ?: timer.elapsedAt(now)
-    val names = habits.filter { it.habit.id in timer.habitIds }.joinToString(", ") { it.habit.name }
+    val names = timer.taskTitle ?: habits.filter { it.habit.id in timer.habitIds }.joinToString(", ") { it.habit.name }
     val pomodoro = timer.pomodoro
     Panel(modifier.fillMaxWidth(), onClick = open) {
         Row(
@@ -157,7 +157,7 @@ internal fun TimerScreen(
         else -> {
             val targets = habits.filter { progress ->
                 val habit = progress.habit
-                !habit.archived && (habit.targetMinutes != null || habit.id == initialPlan?.habitId)
+                !habit.archived && progress.pauseToday == null && (habit.targetMinutes != null || habit.id == initialPlan?.habitId)
             }
             TimerSetupScreen(model, targets, initialHabit, initialPlan, startTimer, openHistory)
         }
@@ -401,7 +401,7 @@ internal fun TodayTimerBar(
     val limit = timer.limitMillis
     val progress = if (limit != null) (elapsed.toDouble() / limit).toFloat().coerceIn(0f, 1f)
         else (elapsed % 60_000L / 60_000f)
-    val names = habits.filter { it.habit.id in timer.habitIds }.joinToString(", ") { it.habit.name }
+    val names = timer.taskTitle ?: habits.filter { it.habit.id in timer.habitIds }.joinToString(", ") { it.habit.name }
     val colors = MaterialTheme.colorScheme
     Surface(
         modifier = Modifier.fillMaxWidth(),

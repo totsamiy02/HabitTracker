@@ -2,6 +2,7 @@ package com.yaroslav.habittracker.habits
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.aspectRatio
@@ -14,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
@@ -31,6 +33,8 @@ internal fun Mosaic(
     emphasizeLast: Boolean = false,
     onMarkToday: (() -> Unit)? = null,
     layout: MosaicLayout = mosaicLayout(completedDays),
+    selectedCell: Long? = null,
+    onCellTap: ((Long) -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
 
@@ -38,7 +42,17 @@ internal fun Mosaic(
         val pitch = maxWidth / layout.side
         val next = completedDays.toLong() + 1
 
-        Canvas(Modifier.fillMaxSize()) {
+        val touch = if (onCellTap == null) Modifier else Modifier.pointerInput(layout, onCellTap) {
+            detectTapGestures { point ->
+                val step = size.width.toFloat() / layout.side
+                val row = (point.y / step).toInt()
+                val column = (point.x / step).toInt()
+                if (row in 0 until layout.side && column in 0 until layout.side) {
+                    layout.dayAt(row, column).takeIf { it > 0 }?.let(onCellTap)
+                }
+            }
+        }
+        Canvas(Modifier.fillMaxSize().then(touch)) {
             val step = size.width / layout.side
             val gap = step * 0.16f
             val tile = step - gap
@@ -47,8 +61,9 @@ internal fun Mosaic(
 
             for (row in 0 until layout.side) {
                 for (column in 0 until layout.side) {
-                    val day = layout.dayAt(row, column)
-                    if (day == 0L) continue
+                    val cell = layout.dayAt(row, column)
+                    if (cell == 0L) continue
+                    val day = layout.earningAt(cell)
                     val filled = day <= completedDays
                     val current = highlightNext && day == next
                     val origin = Offset(column * step + gap / 2, row * step + gap / 2)
@@ -68,6 +83,10 @@ internal fun Mosaic(
                             cornerRadius = corner,
                             style = Stroke(lineWidth),
                         )
+                    }
+                    if (cell == selectedCell) {
+                        drawRoundRect(colors.onPrimary, origin + Offset(lineWidth, lineWidth),
+                            Size(tile - 2 * lineWidth, tile - 2 * lineWidth), corner, style = Stroke(lineWidth * 2))
                     }
                     val center = origin + Offset(tile / 2, tile / 2)
                     val arm = tile * 0.15f
@@ -112,7 +131,7 @@ internal fun Mosaic(
             val label = stringResource(R.string.habit_mark_today)
             for (row in 0 until layout.side) {
                 for (column in 0 until layout.side) {
-                    if (layout.dayAt(row, column) == next) {
+                    if (layout.dayAt(row, column) == layout.cellFor(next)) {
                         Box(
                             Modifier
                                 .offset(x = pitch * column, y = pitch * row)

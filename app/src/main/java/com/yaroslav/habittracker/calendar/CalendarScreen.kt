@@ -449,7 +449,9 @@ private fun Agenda(
             for (plan in agenda.plans) {
                 val habit = linkedHabits[plan.habitId]
                 PlanCard(
-                    plan, habit?.name, archived = habit?.archived == true, allowStart = allowStart,
+                    plan, habit?.name, archived = habit?.archived == true,
+                    paused = agenda.progress.any { it.habit.id == plan.habitId && it.pauseToday != null },
+                    allowStart = allowStart,
                     edit = { edit(plan) }, start = { launchTimer(plan) },
                 )
             }
@@ -517,6 +519,7 @@ private fun PlanCard(
     plan: DayPlan,
     habitName: String?,
     archived: Boolean,
+    paused: Boolean,
     allowStart: Boolean,
     edit: () -> Unit,
     start: () -> Unit,
@@ -538,8 +541,8 @@ private fun PlanCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (archived) {
-                Text(stringResource(R.string.habit_archived), style = MaterialTheme.typography.bodySmall,
+            if (archived || paused) {
+                Text(stringResource(if (archived) R.string.habit_archived else R.string.habit_paused), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             val duration = plan.durationMinutes?.let { stringResource(R.string.calendar_duration_minutes, it) }
@@ -558,9 +561,10 @@ private fun PlanCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (habitName != null) {
-                    TextButton(onClick = start, enabled = allowStart && !archived, modifier = Modifier.weight(1f)) {
-                        Text(stringResource(R.string.calendar_start_timer), textAlign = TextAlign.Center)
+                if (habitName != null || plan.focusTaskId != null) {
+                    TextButton(onClick = start, enabled = allowStart && !archived && !paused, modifier = Modifier.weight(1f)) {
+                        Text(stringResource(if (plan.focusTaskId != null) R.string.pomodoro else R.string.calendar_start_timer),
+                            textAlign = TextAlign.Center)
                     }
                 }
                 TextButton(onClick = edit) { Text(stringResource(R.string.calendar_edit)) }
@@ -573,7 +577,7 @@ private fun PlanCard(
 private fun SessionCard(entry: CalendarSession) {
     val session = entry.session
     val names = entry.habits.joinToString(", ") { it.name }
-    val name = names.ifEmpty { stringResource(R.string.calendar_session) }
+    val name = session.taskTitle ?: names.ifEmpty { stringResource(R.string.calendar_session) }
     val time = session.startedAtMillis?.let {
         Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(clockFormat)
     }

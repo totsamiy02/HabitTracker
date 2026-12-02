@@ -33,6 +33,7 @@ internal data class TimerStartRequest(
     val habitIds: Set<Long> = emptySet(),
     val planId: Long? = null,
     val pomodoro: PomodoroSettings? = null,
+    val taskTitle: String? = null,
 )
 
 private val requestSaver = listSaver<TimerStartRequest?, Any>(
@@ -41,6 +42,7 @@ private val requestSaver = listSaver<TimerStartRequest?, Any>(
         else listOf(
             request.limitMillis ?: 0L, request.habitIds.toLongArray(), request.planId ?: 0L,
             request.pomodoro?.let { intArrayOf(it.workMinutes, it.shortMinutes, it.longMinutes, it.rounds) } ?: intArrayOf(),
+            request.taskTitle.orEmpty(),
         )
     },
     restore = { parts ->
@@ -51,6 +53,7 @@ private val requestSaver = listSaver<TimerStartRequest?, Any>(
             (parts.getOrNull(3) as? IntArray)?.takeIf { it.size == 4 }?.let {
                 PomodoroSettings(it[0], it[1], it[2], it[3])
             },
+            (parts.getOrNull(4) as? String)?.takeIf(String::isNotEmpty),
         )
     },
 )
