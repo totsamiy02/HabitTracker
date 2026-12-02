@@ -30,7 +30,8 @@ internal fun MosaicArrangeScreen(progress: HabitProgress, writing: Boolean, plac
     var picked by rememberSaveable(id, progress.habit.mosaicTemplate) { mutableStateOf<Long?>(null) }
     var showPicker by rememberSaveable { mutableStateOf(false) }
     var numberText by rememberSaveable { mutableStateOf("") }
-    val source = picked?.takeIf { it <= layout.capacity && layout.earningAt(it) <= completed }
+    fun selectedSource() = picked?.takeIf { it <= layout.capacity && layout.earningAt(it) <= completed }
+    val source = selectedSource()
     val canMark = progress.habit.canMarkSimply && progress.pauseToday == null && !progress.completedToday
     val enabled = !writing && !progress.habit.archived
     val hint = when {
@@ -42,10 +43,11 @@ internal fun MosaicArrangeScreen(progress: HabitProgress, writing: Boolean, plac
 
     fun select(cell: Long) {
         if (!enabled) return
+        val selected = selectedSource()
         if (layout.earningAt(cell) <= completed) {
-            picked = cell.takeUnless { it == source }
-        } else if (source != null || canMark) {
-            place(source, cell)
+            picked = cell.takeUnless { it == selected }
+        } else if (selected != null || canMark) {
+            place(selected, cell)
             picked = null
         }
     }
@@ -54,14 +56,14 @@ internal fun MosaicArrangeScreen(progress: HabitProgress, writing: Boolean, plac
         Text(progress.habit.name, style = MaterialTheme.typography.titleLarge)
         Text(stringResource(R.string.mosaic_progress, completed, layout.capacity),
             style = MaterialTheme.typography.titleMedium)
-        Text(stringResource(hint))
-        source?.let { Text(stringResource(R.string.mosaic_arrange_selection, it)) }
         Mosaic(
             completedDays = progress.completedDays,
             modifier = Modifier.widthIn(max = 480.dp).fillMaxWidth(),
             layout = layout, selectedCell = source,
-            onCellTap = if (enabled) ::select else null,
+            onCellTap = if (enabled) { cell -> select(cell) } else null,
         )
+        Text(stringResource(hint))
+        source?.let { Text(stringResource(R.string.mosaic_arrange_selection, it)) }
         OutlinedButton({ numberText = ""; showPicker = true }, Modifier.fillMaxWidth(),
             enabled = enabled && (completed > 0 || canMark)) {
             Text(stringResource(R.string.mosaic_arrange_picker))

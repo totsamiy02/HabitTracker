@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -37,18 +39,20 @@ internal fun Mosaic(
     onCellTap: ((Long) -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
+    val currentCellTap by rememberUpdatedState(onCellTap)
 
     BoxWithConstraints(modifier.aspectRatio(1f)) {
         val pitch = maxWidth / layout.side
         val next = completedDays.toLong() + 1
 
-        val touch = if (onCellTap == null) Modifier else Modifier.pointerInput(layout, onCellTap) {
+        val touch = if (onCellTap == null) Modifier else Modifier.pointerInput(layout) {
             detectTapGestures { point ->
                 val step = size.width.toFloat() / layout.side
                 val row = (point.y / step).toInt()
                 val column = (point.x / step).toInt()
                 if (row in 0 until layout.side && column in 0 until layout.side) {
-                    layout.dayAt(row, column).takeIf { it > 0 }?.let(onCellTap)
+                    val cell = layout.dayAt(row, column)
+                    if (cell > 0) currentCellTap?.invoke(cell)
                 }
             }
         }
