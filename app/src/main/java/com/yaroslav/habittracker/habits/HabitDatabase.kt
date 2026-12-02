@@ -19,8 +19,16 @@ import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import androidx.room.Update
 import androidx.room.Upsert
+import androidx.room.migration.AutoMigrationSpec
+import androidx.sqlite.db.SupportSQLiteDatabase
 import com.yaroslav.habittracker.calendar.CalendarDao
 import com.yaroslav.habittracker.calendar.DayPlan
+import com.yaroslav.habittracker.journal.JournalDao
+import com.yaroslav.habittracker.journal.JournalEntry
+import com.yaroslav.habittracker.planning.WeekReviewDao
+import com.yaroslav.habittracker.planning.WeekTaskMove
+import com.yaroslav.habittracker.planning.WeeklyGoalChange
+import com.yaroslav.habittracker.planning.effectiveWeeklyGoal
 import com.yaroslav.habittracker.today.DayFocusDao
 import com.yaroslav.habittracker.today.FocusPin
 import com.yaroslav.habittracker.today.FocusPreset
@@ -107,13 +115,15 @@ data class HabitRecord(
     val logs: List<HabitDayLog> = emptyList(),
     @Relation(parentColumn = "id", entityColumn = "habitId")
     val pauses: List<HabitPause> = emptyList(),
+    @Relation(parentColumn = "id", entityColumn = "habitId")
+    val goalHistory: List<WeeklyGoalChange> = emptyList(),
 ) {
     fun progress(day: Long): HabitProgress {
         val minutes = durationsByDay()
         val completedDates = completedDates(minutes)
         val weekStart = LocalDate.ofEpochDay(day).weekStart().toEpochDay()
         return HabitProgress(
-            habit = habit,
+            habit = habit.copy(weeklyGoal = effectiveWeeklyGoal(habit, goalHistory, weekStart, weekStart)),
             completedDays = completedDates.size,
             completedToday = day in completedDates,
             weekCompletedDays = completedDates.filterTo(mutableSetOf()) { it in weekStart..weekStart + 6 },
@@ -187,6 +197,9 @@ data class HabitSnapshot(
     val habitPauses: List<HabitPause> = emptyList(),
     val focusPins: List<FocusPin> = emptyList(),
     val focusPresets: List<FocusPreset> = emptyList(),
+    val journalEntries: List<JournalEntry> = emptyList(),
+    val goalChanges: List<WeeklyGoalChange> = emptyList(),
+    val weekTaskMoves: List<WeekTaskMove> = emptyList(),
 )
 
 @Dao
@@ -260,6 +273,9 @@ interface HabitDao {
 
     @Query("SELECT * FROM focus_presets ORDER BY dayType")
     suspend fun allFocusPresets(): List<FocusPreset>
+
+    @Query("SELECT * FROM habits WHERE archived = 0 AND targetMinutes IS NULL AND quantity_amount IS NULL ORDER BY id")
+    suspend fun widgetHabits(): List<Habit>
 
     @Query("SELECT * FROM habits WHERE archived = 0 AND reminderMinute IS NOT NULL")
     suspend fun reminderHabits(): List<Habit>
@@ -348,11 +364,21 @@ interface HabitDao {
     @Query("SELECT * FROM work_cycles ORDER BY startDay")
     suspend fun allWorkCycles(): List<WorkCycle>
 
+    @Query("SELECT * FROM journal_entries ORDER BY day")
+    suspend fun allJournalEntries(): List<JournalEntry>
+
+    @Query("SELECT * FROM weekly_goal_changes ORDER BY habitId, startDay")
+    suspend fun allGoalChanges(): List<WeeklyGoalChange>
+
+    @Query("SELECT * FROM week_task_moves ORDER BY taskId, weekStart")
+    suspend fun allWeekTaskMoves(): List<WeekTaskMove>
+
     @Transaction
     suspend fun snapshot() = HabitSnapshot(
         allHabits(), allCompletions(), allSessions(), allLinks(), allPlans(), allSkips(), allTasks(),
         allShifts(), allTemplates(), allWorkCycles(), allProjects(), allTaskSteps(), allShiftReminders(),
         allDayLogs(), allPauses(), allFocusPins(), allFocusPresets(),
+        allJournalEntries(), allGoalChanges(), allWeekTaskMoves(),
     )
 }
 
@@ -363,13 +389,14 @@ interface HabitDao {
         WorkShift::class, ShiftTemplate::class, WorkCycle::class,
         TaskProject::class, TaskStep::class, ShiftReminder::class, ReminderSnooze::class,
         HabitDayLog::class, HabitPause::class, FocusPin::class, FocusPreset::class,
+        JournalEntry::class, WeeklyGoalChange::class, WeekTaskMove::class,
     ],
-    version = 11,
+    version = 12,
     autoMigrations = [
         AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3),
         AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6),
         AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8), AutoMigration(from = 8, to = 9),
-        AutoMigration(from = 9, to = 10), AutoMigration(from = 10, to = 11),
+        AutoMigration(from = 9, to = 10), AutoMigration(from = 10, to = 11), AutoMigration(from = 11, to = 12, spec = WeeklyGoalMigration::class),
     ],
 )
 abstract class HabitDatabase : RoomDatabase() {
@@ -381,4 +408,17 @@ abstract class HabitDatabase : RoomDatabase() {
     internal abstract fun restore(): RestoreDao
     internal abstract fun snoozes(): ReminderSnoozeDao
     internal abstract fun dayFocus(): DayFocusDao
+    internal abstract fun journal(): JournalDao
+    internal abstract fun weekReview(): WeekReviewDao
+}
+
+
+internal class WeeklyGoalMigration : AutoMigrationSpec {
+    override fun onPostMigrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "INSERT INTO weekly_goal_changes (habitId, startDay, target) " +
+                "SELECT id, ?, weeklyGoal FROM habits WHERE weeklyGoal IS NOT NULL",
+            arrayOf(LocalDate.now().weekStart().toEpochDay()),
+        )
+    }
 }

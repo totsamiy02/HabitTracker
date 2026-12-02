@@ -4,6 +4,8 @@ import android.app.Application
 import androidx.room.Room
 import com.yaroslav.habittracker.habits.HabitDatabase
 import com.yaroslav.habittracker.planning.ReminderScheduler
+import com.yaroslav.habittracker.settings.AutomaticBackup
+import com.yaroslav.habittracker.widget.refreshHabitWidget
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -18,6 +20,7 @@ class HabitTrackerApplication : Application() {
     }
 
     internal val timers by lazy { TimerRepository(database) { deviceTimerClock(this) } }
+    internal val automaticBackup by lazy { AutomaticBackup(this, database) }
     internal val reminders by lazy { ReminderScheduler(this, database) }
     private val reminderScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -25,6 +28,7 @@ class HabitTrackerApplication : Application() {
         reminderScope.launch {
             try {
                 reminders.refresh(reset)
+                refreshHabitWidget(this@HabitTrackerApplication)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {

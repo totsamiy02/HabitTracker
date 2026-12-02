@@ -47,7 +47,11 @@ internal data class StatsRange(val from: LocalDate, val through: LocalDate) {
 }
 
 internal data class FocusPlan(val day: Long, val event: DayPlan)
-internal data class HabitDates(val habit: Habit, val completed: Set<Long>)
+internal data class HabitDates(
+    val habit: Habit,
+    val completed: Set<Long>,
+    val goalHistory: List<WeeklyGoalChange> = emptyList(),
+)
 internal data class WeekGoal(val habit: Habit, val done: Int, val goal: Int)
 internal data class GoalWeek(val range: StatsRange, val current: Boolean, val goals: List<WeekGoal>)
 
@@ -73,17 +77,19 @@ internal data class StatisticsData(
     }
 
     fun goalWeeks(range: StatsRange, today: LocalDate): List<GoalWeek> {
-        val tracked = habits.filter { !it.habit.archived && it.habit.weeklyGoal != null }
-        if (tracked.isEmpty()) return emptyList()
+        val current = today.weekStart().toEpochDay()
         return generateSequence(range.from.weekStart()) { it.plusWeeks(1) }
             .takeWhile { it <= range.through && it <= today }
             .map { start ->
                 val week = StatsRange(start, start.plusDays(6))
-                GoalWeek(week, today.toEpochDay() in week.days, tracked.map {
-                    WeekGoal(it.habit, it.completed.count { day -> day in week.days && day <= today.toEpochDay() },
-                        requireNotNull(it.habit.weeklyGoal))
-                })
-            }.toList()
+                val goals = habits.mapNotNull { item ->
+                    val day = start.toEpochDay()
+                    if (item.habit.archived && (day >= current || item.goalHistory.isEmpty())) return@mapNotNull null
+                    val goal = effectiveWeeklyGoal(item.habit, item.goalHistory, day, current) ?: return@mapNotNull null
+                    WeekGoal(item.habit, item.completed.count { it in week.days && it <= today.toEpochDay() }, goal)
+                }
+                GoalWeek(week, today.toEpochDay() in week.days, goals)
+            }.filter { it.goals.isNotEmpty() }.toList()
     }
 }
 
@@ -100,7 +106,7 @@ internal class StatisticsRepository(private val database: HabitDatabase) {
 
     fun observe(range: StatsRange) = database.invalidationTracker.createFlow(
         "work_shifts", "work_cycles", "day_plans", "plan_skips", "focus_sessions",
-        "session_habits", "habit_completions", "habit_day_logs", "habits",
+        "session_habits", "habit_completions", "habit_day_logs", "habits", "weekly_goal_changes",
     ).map {
         database.withTransaction {
             val days = range.days
@@ -112,7 +118,7 @@ internal class StatisticsRepository(private val database: HabitDatabase) {
                 },
                 database.calendar().actualSessions(days.first, days.last)
                     .sortedWith(compareByDescending<FocusSession> { it.day }.thenByDescending { it.endedAtMillis }),
-                database.habits().allRecords().map { HabitDates(it.habit, it.completedDates()) },
+                database.habits().allRecords().map { HabitDates(it.habit, it.completedDates(), it.goalHistory) },
             )
         }
     }

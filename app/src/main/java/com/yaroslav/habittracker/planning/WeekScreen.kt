@@ -14,6 +14,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -55,7 +56,13 @@ private enum class Topic(val label: Int) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun WeekScreen(state: WeekState, model: WeekViewModel, openShift: (LocalDate) -> Unit, openFocus: (String) -> Unit) {
+internal fun WeekScreen(
+    state: WeekState,
+    model: WeekViewModel,
+    openShift: (LocalDate) -> Unit,
+    openFocus: (String) -> Unit,
+    openReview: (LocalDate) -> Unit,
+) {
     var topic by rememberSaveable { mutableStateOf(Topic.Work) }
     var selectedDay by rememberSaveable(state.range.from.toEpochDay(), state.unit, topic) { mutableStateOf<Long?>(null) }
     ScreenContent {
@@ -74,6 +81,11 @@ internal fun WeekScreen(state: WeekState, model: WeekViewModel, openShift: (Loca
             IconButton({ model.move(1) }) {
                 AppIcon(R.drawable.ic_next, description = stringResource(R.string.work_next_period))
             }
+        }
+        val previousWeek = LocalDate.now().weekStart().minusWeeks(1)
+        val reviewDate = minOf(previousWeek, state.range.through.weekStart())
+        OutlinedButton({ openReview(reviewDate) }, Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.review_title))
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (item in Topic.entries) {

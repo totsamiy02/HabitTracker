@@ -9,6 +9,9 @@ import com.yaroslav.habittracker.habits.Habit
 import com.yaroslav.habittracker.habits.HabitCompletion
 import com.yaroslav.habittracker.habits.HabitDatabase
 import com.yaroslav.habittracker.habits.HabitSnapshot
+import com.yaroslav.habittracker.journal.JournalEntry
+import com.yaroslav.habittracker.planning.WeeklyGoalChange
+import com.yaroslav.habittracker.planning.WeekTaskMove
 import com.yaroslav.habittracker.habits.HabitDayLog
 import com.yaroslav.habittracker.habits.HabitPause
 import com.yaroslav.habittracker.today.FocusPin
@@ -42,8 +45,11 @@ internal data class BackupCounts(
     val pauses: Int = 0,
     val focusPins: Int = 0,
     val focusTemplates: Int = 0,
+    val journalEntries: Int = 0,
+    val goalChanges: Int = 0,
+    val weekTaskMoves: Int = 0,
 ) {
-    val hasRecords: Boolean get() = habits + marks + sessions + plans + tasks + shifts + templates + cycles + shiftSkips + projects + steps + reminders + habitLogs + pauses + focusPins + focusTemplates > 0
+    val hasRecords: Boolean get() = habits + marks + sessions + plans + tasks + shifts + templates + cycles + shiftSkips + projects + steps + reminders + habitLogs + pauses + focusPins + focusTemplates + journalEntries + goalChanges + weekTaskMoves > 0
 }
 
 internal fun HabitSnapshot.counts() =
@@ -53,6 +59,7 @@ internal fun HabitSnapshot.counts() =
         habits.count { it.archived }, projects.size, steps.size,
         habits.count { it.reminderMinute != null } + tasks.count { it.reminder != null } + shiftReminders.size,
         habitLogs.size, habitPauses.size, focusPins.size, focusPresets.size,
+        journalEntries.size, goalChanges.size, weekTaskMoves.size,
     )
 
 @Dao
@@ -78,7 +85,10 @@ internal interface RestoreDao {
             (SELECT count(*) FROM habit_day_logs) AS habitLogs,
             (SELECT count(*) FROM habit_pauses) AS pauses,
             (SELECT count(*) FROM focus_pins) AS focusPins,
-            (SELECT count(*) FROM focus_presets) AS focusTemplates
+            (SELECT count(*) FROM focus_presets) AS focusTemplates,
+            (SELECT count(*) FROM journal_entries) AS journalEntries,
+            (SELECT count(*) FROM weekly_goal_changes) AS goalChanges,
+            (SELECT count(*) FROM week_task_moves) AS weekTaskMoves
         """,
     )
     suspend fun counts(): BackupCounts
@@ -115,6 +125,18 @@ internal interface RestoreDao {
 
     @Query("DELETE FROM focus_presets")
     suspend fun clearFocusPresets()
+
+    @Query("DELETE FROM journal_entries")
+    suspend fun clearJournal()
+
+    @Insert
+    suspend fun insertJournal(items: List<JournalEntry>)
+
+    @Insert
+    suspend fun insertGoalChanges(items: List<WeeklyGoalChange>)
+
+    @Insert
+    suspend fun insertWeekTaskMoves(items: List<WeekTaskMove>)
 
     @Insert
     suspend fun insertDayLogs(items: List<HabitDayLog>)
@@ -195,6 +217,7 @@ internal class RestoreRepository(private val database: HabitDatabase) {
         dao.clearTemplates()
         dao.clearCycles()
         dao.clearFocusPresets()
+        dao.clearJournal()
         dao.insertHabits(snapshot.habits)
         dao.insertMarks(snapshot.completions)
         dao.insertPlans(snapshot.plans)
@@ -212,6 +235,9 @@ internal class RestoreRepository(private val database: HabitDatabase) {
         dao.insertPauses(snapshot.habitPauses)
         dao.insertFocusPins(snapshot.focusPins)
         dao.insertFocusPresets(snapshot.focusPresets)
+        dao.insertJournal(snapshot.journalEntries)
+        dao.insertGoalChanges(snapshot.goalChanges)
+        dao.insertWeekTaskMoves(snapshot.weekTaskMoves)
         RestoreResult.Applied
     }
 }

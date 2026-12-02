@@ -155,6 +155,18 @@ internal fun HabitSnapshot.toBackupDocument(): String {
     })
     return JSONObject().apply {
         put("formatVersion", BACKUP_FORMAT)
+        put("journal", JSONArray(journalEntries.map { entry ->
+            JSONObject().put("date", LocalDate.ofEpochDay(entry.day).toString())
+                .put("note", entry.note).put("energy", entry.energy ?: JSONObject.NULL)
+        }))
+        put("weeklyGoalChanges", JSONArray(goalChanges.map { goal ->
+            JSONObject().put("habitId", goal.habitId).put("start", LocalDate.ofEpochDay(goal.startDay).toString())
+                .put("target", goal.target ?: JSONObject.NULL)
+        }))
+        put("weekTaskMoves", JSONArray(weekTaskMoves.map { move ->
+            JSONObject().put("taskId", move.taskId).put("week", LocalDate.ofEpochDay(move.weekStart).toString())
+                .put("toDate", LocalDate.ofEpochDay(move.toDay).toString())
+        }))
         put("mosaic", JSONObject().apply {
             put("template", DEFAULT_MOSAIC_TEMPLATE)
             put("initialSide", INITIAL_MOSAIC_SIDE)

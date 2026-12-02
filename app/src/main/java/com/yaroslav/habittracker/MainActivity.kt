@@ -27,7 +27,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -59,6 +61,18 @@ import com.yaroslav.habittracker.planning.OPEN_PLAN_CALENDAR
 import com.yaroslav.habittracker.planning.OPEN_ENTRY_REMINDER
 import com.yaroslav.habittracker.planning.entryReminder
 import com.yaroslav.habittracker.planning.WeekScreen
+import com.yaroslav.habittracker.planning.WeekOverviewScreen
+import com.yaroslav.habittracker.planning.ReviewTasksScreen
+import com.yaroslav.habittracker.planning.ReviewGoalScreen
+import com.yaroslav.habittracker.planning.WithWeekReview
+import com.yaroslav.habittracker.journal.JournalScreen
+import com.yaroslav.habittracker.journal.JournalDayScreen
+import com.yaroslav.habittracker.journal.JournalLoad
+import com.yaroslav.habittracker.settings.AutomaticBackupScreen
+import com.yaroslav.habittracker.widget.WIDGET_OPEN_SHIFT
+import com.yaroslav.habittracker.widget.WIDGET_QUICK_TASK
+import com.yaroslav.habittracker.widget.widgetDay
+import com.yaroslav.habittracker.widget.opensWidgetHabits
 import com.yaroslav.habittracker.planning.WeekViewModel
 import com.yaroslav.habittracker.planning.reminderDate
 import com.yaroslav.habittracker.settings.ExportScreen
@@ -145,6 +159,23 @@ class MainActivity : ComponentActivity() {
 
     private fun routeNotification(intent: Intent?) {
         val action = intent?.action ?: return
+        if (action == WIDGET_OPEN_SHIFT) {
+            val date = intent.widgetDay() ?: return
+            work.todayTarget = date
+            calendar.select(date)
+            habits.selectTab(Tab.Calendar)
+            intent.action = null
+            return
+        }
+        if (action == WIDGET_QUICK_TASK || intent.opensWidgetHabits()) {
+            if (action == WIDGET_QUICK_TASK) habits.openQuickTask()
+            else {
+                habits.selectTab(Tab.Today)
+                habits.openHabitList()
+            }
+            intent.action = null
+            return
+        }
         if (action == OPEN_ENTRY_REMINDER) {
             val ref = intent.entryReminder() ?: return
             when (ref.kind) {
@@ -201,7 +232,9 @@ private fun HabitTrackerApp(
     val shiftCount by settings.shiftCount.collectAsStateWithLifecycle()
     val templateCount by settings.templateCount.collectAsStateWithLifecycle()
     val allHabits = (dailyState as? HabitsState.Loaded)?.habits.orEmpty()
+    val journalState = rememberSaveableStateHolder()
     val screen = habits.screen
+    val today = (dailyState as? HabitsState.Loaded)?.date ?: LocalDate.now()
     val snackbar = remember { SnackbarHostState() }
     val notice = habits.notice?.let { stringResource(it) }
     LaunchedEffect(notice) {
@@ -250,6 +283,12 @@ private fun HabitTrackerApp(
                 Screen.Export -> R.string.export_data
                 Screen.Restore -> R.string.restore_title
                 Screen.Week -> R.string.stats_title
+                is Screen.WeekOverview -> R.string.review_title
+                is Screen.ReviewTasks -> if (screen.completed) R.string.review_completed_title else R.string.review_open_title
+                is Screen.ReviewGoal -> R.string.review_goal_title
+                Screen.Journal -> R.string.journal_title
+                is Screen.JournalDay -> R.string.journal_day_title
+                Screen.AutomaticBackup -> R.string.auto_backup_title
                 Screen.FocusHistory -> R.string.focus_history
                 Screen.FocusPins -> R.string.day_focus_pin
                 Screen.FocusTemplates -> R.string.day_focus_templates
@@ -361,6 +400,7 @@ private fun HabitTrackerApp(
                         openUpdates = { habits.open(Screen.Updates) },
                         openExport = { habits.open(Screen.Export) },
                         openRestore = { habits.open(Screen.Restore) },
+                        openAutomatic = { habits.open(Screen.AutomaticBackup) },
                         activeTimer = timerBar,
                     )
                 }
@@ -547,7 +587,50 @@ private fun HabitTrackerApp(
                             habits.selectTab(Tab.Calendar)
                         },
                         openFocus = { habits.open(Screen.FocusEntry(it)) },
+                        openReview = { habits.open(Screen.WeekOverview(it.toEpochDay())) },
                     )
+                }
+                is Screen.WeekOverview -> WithWeekReview(habits, screen.start, today) { review ->
+                    WeekOverviewScreen(review, today, habits::selectReviewWeek,
+                        openTasks = { habits.open(Screen.ReviewTasks(screen.start, it)) },
+                        openGoal = { habits.open(Screen.ReviewGoal(screen.start, it)) },
+                        openShift = { date ->
+                            work.todayTarget = date
+                            calendar.select(date)
+                            habits.selectTab(Tab.Calendar)
+                        },
+                    )
+                }
+                is Screen.ReviewTasks -> WithWeekReview(habits, screen.start, today) { review ->
+                    ReviewTasksScreen(review, screen.completed, today, habits.writing,
+                        openTask = { tasks.clearError(); habits.open(Screen.TaskDetails(it)) },
+                        move = { day, ids -> habits.moveReviewedTasks(review.start, day, ids) },
+                    )
+                }
+                is Screen.ReviewGoal -> WithWeekReview(habits, screen.start, today) { review ->
+                    ReviewGoalScreen(review, screen.habitId, today, habits.writing) { target, starts ->
+                        habits.changeReviewGoal(screen.habitId, target, starts)
+                    }
+                }
+                Screen.Journal, is Screen.JournalDay -> {
+                    val journal by habits.journal.collectAsStateWithLifecycle()
+                    when (val loaded = journal) {
+                        JournalLoad.Loading -> LoadingScreen()
+                        JournalLoad.Failed -> ErrorScreen(R.string.journal_load_error, habits::retryJournal)
+                        is JournalLoad.Ready -> if (screen is Screen.JournalDay) {
+                            JournalDayScreen(loaded.entries.firstOrNull { it.day == screen.day }, screen.day, habits.writing,
+                                save = habits::saveJournal, delete = { habits.deleteJournal(screen.day) })
+                        } else journalState.SaveableStateProvider("journal-list") {
+                            JournalScreen(loaded.entries, today,
+                                open = { habits.open(Screen.JournalDay(it)) },
+                                backup = { habits.open(Screen.AutomaticBackup) },
+                            )
+                        }
+                    }
+                }
+                Screen.AutomaticBackup -> {
+                    val app = LocalContext.current.applicationContext as HabitTrackerApplication
+                    AutomaticBackupScreen(app.automaticBackup)
                 }
                 Screen.FocusHistory -> {
                     val history by timer.history.collectAsStateWithLifecycle()

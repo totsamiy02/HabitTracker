@@ -11,6 +11,9 @@ import androidx.room.withTransaction
 import com.yaroslav.habittracker.HabitTrackerApplication
 import com.yaroslav.habittracker.R
 import com.yaroslav.habittracker.calendar.DayPlan
+import com.yaroslav.habittracker.journal.JournalEntry
+import com.yaroslav.habittracker.journal.JournalLoad
+import com.yaroslav.habittracker.planning.WeekReviewRepository
 import com.yaroslav.habittracker.today.FocusPreset
 import com.yaroslav.habittracker.today.DayFocusRepository
 import com.yaroslav.habittracker.timer.MAX_SESSION_MINUTES
@@ -50,6 +53,12 @@ internal sealed interface Screen {
     data object Export : Screen
     data object Restore : Screen
     data object Week : Screen
+    data class WeekOverview(val start: Long) : Screen
+    data class ReviewTasks(val start: Long, val completed: Boolean) : Screen
+    data class ReviewGoal(val start: Long, val habitId: Long) : Screen
+    data object Journal : Screen
+    data class JournalDay(val day: Long) : Screen
+    data object AutomaticBackup : Screen
     data object FocusHistory : Screen
     data object FocusPins : Screen
     data object FocusTemplates : Screen
@@ -71,6 +80,60 @@ internal class HabitsViewModel(application: Application) : AndroidViewModel(appl
     private val dao = app.database.habits()
     private val habitDays = HabitDayRepository(app.database)
     private val dayFocus = DayFocusRepository(app.database)
+    private val weekReview = WeekReviewRepository(app.database)
+    private val journalDao = app.database.journal()
+    private val journalRetry = MutableStateFlow(0)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val journal = journalRetry.flatMapLatest {
+        journalDao.observe().map<List<JournalEntry>, JournalLoad> { JournalLoad.Ready(it) }
+            .catch { emit(JournalLoad.Failed) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), JournalLoad.Loading)
+
+    fun retryJournal() { journalRetry.update { it + 1 } }
+
+    fun observeReview(start: LocalDate, today: LocalDate) = weekReview.observe(start, today)
+
+    var quickTaskRequested by mutableStateOf(false)
+        private set
+
+    fun openQuickTask() {
+        selectTab(Tab.Today)
+        quickTaskRequested = true
+    }
+
+    fun consumeQuickTask() { quickTaskRequested = false }
+
+    fun selectReviewWeek(start: Long) {
+        if (screen is Screen.WeekOverview) stack = stack.dropLast(1) + Screen.WeekOverview(start)
+    }
+
+    fun moveReviewedTasks(start: LocalDate, day: Long, ids: Set<Long>) = write(R.string.review_save_error) {
+        val moved = weekReview.moveTasks(start, LocalDate.now(), day, ids)
+        if (moved > 0) {
+            if (screen == Screen.ReviewTasks(start.toEpochDay(), false)) goBack()
+            showNotice(R.string.review_move_saved)
+        } else showNotice(R.string.review_nothing_moved)
+    }
+
+    fun changeReviewGoal(id: Long, target: Int?, start: LocalDate) = write(R.string.habit_save_error) {
+        weekReview.setGoal(id, target, start, LocalDate.now())
+        if ((screen as? Screen.ReviewGoal)?.habitId == id) goBack()
+        showNotice(R.string.review_goal_saved)
+    }
+
+    fun saveJournal(entry: JournalEntry) = write(R.string.journal_save_error) {
+        require(entry.isValid() && entry.day <= LocalDate.now().toEpochDay())
+        journalDao.save(entry)
+        if (screen == Screen.JournalDay(entry.day)) goBack()
+        showNotice(R.string.journal_saved)
+    }
+
+    fun deleteJournal(day: Long) = write(R.string.journal_save_error) {
+        journalDao.delete(day)
+        if (screen == Screen.JournalDay(day)) goBack()
+        showNotice(R.string.journal_deleted)
+    }
 
     fun observeDayFocus(day: Long) = dayFocus.observe(day)
     private data class DayQuery(val date: LocalDate = LocalDate.now(), val attempt: Int = 0)
@@ -94,6 +157,7 @@ internal class HabitsViewModel(application: Application) : AndroidViewModel(appl
         private set
 
     fun selectTab(tab: Tab) {
+        quickTaskRequested = false
         this.tab = tab
         stack = listOf(Screen.Home)
     }
@@ -125,7 +189,8 @@ internal class HabitsViewModel(application: Application) : AndroidViewModel(appl
 
     fun setWeeklyGoal(id: Long, goal: Int?, saved: () -> Unit) = write(R.string.habit_save_error) {
         require(goal == null || goal in 1..7)
-        check(dao.setWeeklyGoal(id, goal) == 1)
+        val today = LocalDate.now()
+        weekReview.setGoal(id, goal, today.weekStart(), today)
         saved()
     }
 

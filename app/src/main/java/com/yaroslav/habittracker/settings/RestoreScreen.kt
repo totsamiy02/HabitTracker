@@ -113,6 +113,15 @@ private fun BackupReview(copy: BackupCounts, current: BackupCounts? = null) {
                 HorizontalDivider()
             }
             ReviewRow(R.string.habits, copy.habits, current?.habits)
+            if (copy.journalEntries > 0 || (current?.journalEntries ?: 0) > 0) {
+                ReviewRow(R.string.journal_title, copy.journalEntries, current?.journalEntries)
+            }
+            if (copy.goalChanges > 0 || (current?.goalChanges ?: 0) > 0) {
+                ReviewRow(R.string.review_goal_history, copy.goalChanges, current?.goalChanges)
+            }
+            if (copy.weekTaskMoves > 0 || (current?.weekTaskMoves ?: 0) > 0) {
+                ReviewRow(R.string.review_moved, copy.weekTaskMoves, current?.weekTaskMoves)
+            }
             if (copy.archivedHabits > 0 || (current?.archivedHabits ?: 0) > 0) {
                 ReviewRow(R.string.backup_archived_habits, copy.archivedHabits, current?.archivedHabits)
             }

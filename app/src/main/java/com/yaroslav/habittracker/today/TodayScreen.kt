@@ -20,6 +20,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -109,6 +110,13 @@ internal fun TodayScreen(
     val taskState by tasks.tasks.collectAsStateWithLifecycle()
     val focus = dayFocusState(habits, day)
     var quickTask by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(habits.quickTaskRequested) {
+        if (habits.quickTaskRequested) {
+            tasks.clearError()
+            quickTask = true
+            habits.consumeQuickTask()
+        }
+    }
     val scope = rememberCoroutineScope()
     val undo = stringResource(R.string.task_undo)
     val taskCompleted = stringResource(R.string.task_completed_notice)
@@ -182,6 +190,10 @@ internal fun TodayScreen(
                 toggle = ::toggle,
                 start = { startTimer(taskFocusRequest(it.title, focus.preset.workMinutes)) },
             )
+        }
+
+        OutlinedButton({ habits.open(Screen.Journal) }, Modifier.fillMaxWidth()) {
+            Text(stringResource(R.string.journal_title))
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

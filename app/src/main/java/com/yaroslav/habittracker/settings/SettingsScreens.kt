@@ -47,6 +47,7 @@ internal fun SettingsScreen(
     openUpdates: () -> Unit,
     openExport: () -> Unit,
     openRestore: () -> Unit,
+    openAutomatic: () -> Unit,
     activeTimer: (@Composable () -> Unit)?,
 ) {
     ScreenContent {
@@ -91,6 +92,7 @@ internal fun SettingsScreen(
             fontWeight = FontWeight.Bold)
         SettingsRow(R.drawable.ic_download, R.string.export_data, R.string.export_subtitle, openExport)
         SettingsRow(R.drawable.ic_backup, R.string.restore_title, R.string.restore_subtitle, openRestore)
+        SettingsRow(R.drawable.ic_calendar, R.string.auto_backup_title, R.string.auto_backup_subtitle, openAutomatic)
     }
 }
 

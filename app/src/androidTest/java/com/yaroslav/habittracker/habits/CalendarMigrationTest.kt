@@ -360,6 +360,34 @@ class CalendarMigrationTest {
         Unit
     }
 
+    @Test
+    fun versionElevenPreservesDateOfTaskAndAnchorsOldWeeklyGoal() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "week-review-migration-${UUID.randomUUID()}.db"
+        try {
+            context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { old ->
+                createSchema(old, readSchema(11), 11)
+                old.execSQL("INSERT INTO habits (id, name, description, weeklyGoal) VALUES (9, 'Reading', '', 3)")
+                old.execSQL("INSERT INTO habit_completions (habitId, day) VALUES (9, 20000)")
+                old.execSQL("INSERT INTO tasks (id, title, done, completedDay) VALUES (2, 'Done', 1, 20001)")
+            }
+            val database = Room.databaseBuilder(context, HabitDatabase::class.java, name).build()
+            try {
+                val snapshot = database.habits().snapshot()
+                assertEquals(3, snapshot.goalChanges.single().target)
+                assertEquals(java.time.LocalDate.now().weekStart().toEpochDay(), snapshot.goalChanges.single().startDay)
+                assertEquals(20_001L, snapshot.tasks.single().completedDay)
+                assertEquals(20_000L, snapshot.completions.single().day)
+                assertTrue(snapshot.journalEntries.isEmpty())
+            } finally {
+                database.close()
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+        Unit
+    }
+
     private fun readSchema(version: Int): JSONObject {
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
         val schemaPath = "com.yaroslav.habittracker.habits.HabitDatabase/$version.json"

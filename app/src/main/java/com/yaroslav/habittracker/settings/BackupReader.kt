@@ -13,6 +13,10 @@ import com.yaroslav.habittracker.habits.DEFAULT_MOSAIC_TEMPLATE
 import com.yaroslav.habittracker.habits.Habit
 import com.yaroslav.habittracker.habits.HabitCompletion
 import com.yaroslav.habittracker.habits.HabitSnapshot
+import com.yaroslav.habittracker.habits.weekStart
+import com.yaroslav.habittracker.journal.JournalEntry
+import com.yaroslav.habittracker.planning.WeeklyGoalChange
+import com.yaroslav.habittracker.planning.WeekTaskMove
 import com.yaroslav.habittracker.habits.FallbackRule
 import com.yaroslav.habittracker.habits.HabitDayLog
 import com.yaroslav.habittracker.habits.HabitPause
@@ -56,7 +60,7 @@ import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal const val BACKUP_FORMAT = 11
+internal const val BACKUP_FORMAT = 12
 private const val MAX_BACKUP_BYTES = 8L * 1024 * 1024
 private const val MAX_JSON_DEPTH = 16
 
@@ -69,7 +73,7 @@ internal data class SelectedBackup(val name: String?, val payload: BackupPayload
 internal class BackupReader(private val resolver: ContentResolver) {
     suspend fun read(uri: Uri): SelectedBackup = withContext(Dispatchers.IO) {
         val stream = resolver.openInputStream(uri) ?: throw InvalidBackup()
-        val payload = stream.use(::readBackup)
+        val payload = stream.use(::readBackup).withLegacyGoals(LocalDate.now())
         SelectedBackup(displayName(uri), payload)
     }
 
@@ -80,6 +84,14 @@ internal class BackupReader(private val resolver: ContentResolver) {
     } catch (_: RuntimeException) {
         null
     }
+}
+
+internal fun BackupPayload.withLegacyGoals(today: LocalDate): BackupPayload {
+    if (version >= 12) return this
+    val current = today.weekStart().toEpochDay()
+    return copy(snapshot = snapshot.copy(goalChanges = snapshot.habits.mapNotNull { habit ->
+        habit.weeklyGoal?.let { WeeklyGoalChange(habit.id, current, it) }
+    }))
 }
 
 internal fun readBackup(input: InputStream): BackupPayload {
@@ -311,10 +323,28 @@ internal fun readBackup(input: InputStream): BackupPayload {
     } else emptyList()
     unique(focusPresets.map { it.dayType })
 
+    val journal = if (version >= 12L) root.objects("journal").map { item ->
+        JournalEntry(item.date("date"), item.string("note"), item.optionalInt("energy", 1..5))
+            .also { verify(it.isValid()) }
+    } else emptyList()
+    unique(journal.map { it.day })
+
+    val goals = if (version >= 12L) root.objects("weeklyGoalChanges").map { item ->
+        WeeklyGoalChange(item.id("habitId").relatedTo(habitIds), item.date("start"), item.optionalInt("target", 1..7))
+            .also { verify(it.isValid()) }
+    } else emptyList()
+    unique(goals.map { it.habitId to it.startDay })
+
+    val moves = if (version >= 12L) root.objects("weekTaskMoves").map { item ->
+        WeekTaskMove(item.id("taskId").relatedTo(taskIds), item.date("week"), item.date("toDate"))
+            .also { verify(it.isValid()) }
+    } else emptyList()
+    unique(moves.map { it.taskId to it.weekStart })
+
     return BackupPayload(
         version.toInt(),
         HabitSnapshot(habits, completions, sessions, links, plans, skips, tasks, shifts, templates, cycles,
-            projects, steps, shiftReminders, habitLogs, habitPauses, focusPins, focusPresets),
+            projects, steps, shiftReminders, habitLogs, habitPauses, focusPins, focusPresets, journal, goals, moves),
     )
 }
 

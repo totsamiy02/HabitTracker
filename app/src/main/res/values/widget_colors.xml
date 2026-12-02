@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="habit_widget_surface">#F9F3FF</color>
+    <color name="habit_widget_ink">#332343</color>
+    <color name="habit_widget_tonal">#EBDCF8</color>
+    <color name="habit_widget_primary">#7446A6</color>
+    <color name="habit_widget_on_primary">#FFFFFF</color>
+</resources>
