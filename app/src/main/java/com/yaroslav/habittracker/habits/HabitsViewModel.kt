@@ -45,7 +45,8 @@ internal sealed interface Screen {
     data object TaskProjects : Screen
     data class TaskProject(val id: Long) : Screen
     data class History(val id: Long) : Screen
-    data class EditTime(val habitId: Long, val sessionId: String? = null) : Screen
+    data class PastHabitDay(val id: Long, val day: Long) : Screen
+    data class EditTime(val habitId: Long, val sessionId: String? = null, val pastDay: Long? = null) : Screen
     data object AllHabits : Screen
     data object BulkMark : Screen
     data class Timer(val habitId: Long? = null, val plan: DayPlan? = null) : Screen
@@ -146,6 +147,10 @@ internal class HabitsViewModel(application: Application) : AndroidViewModel(appl
             .catch { emit(HabitsState.Failed) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HabitsState.Loading)
 
+    fun observeHabitRecord(id: Long) = dao.observeRecord(id)
+        .map { Result.success(requireNotNull(it)) }
+        .catch { emit(Result.failure(it)) }
+
     var tab by mutableStateOf(Tab.Today)
         private set
     private var stack by mutableStateOf(listOf<Screen>(Screen.Home))
@@ -164,6 +169,15 @@ internal class HabitsViewModel(application: Application) : AndroidViewModel(appl
 
     fun open(screen: Screen) {
         if (this.screen != screen) stack = stack + screen
+    }
+
+    fun openPastHabitDay(id: Long) {
+        open(Screen.PastHabitDay(id, LocalDate.now().minusDays(1).toEpochDay()))
+    }
+
+    fun selectPastHabitDay(date: LocalDate) {
+        val current = screen as? Screen.PastHabitDay ?: return
+        stack = stack.dropLast(1) + current.copy(day = date.toEpochDay())
     }
 
     var showArchived by mutableStateOf(false)
@@ -227,14 +241,25 @@ internal class HabitsViewModel(application: Application) : AndroidViewModel(appl
             if (screen == Screen.HabitFlex(id)) goBack()
         }
 
-    fun setQuantity(id: Long, day: Long, count: Int, confirm: Boolean) = write(R.string.habit_save_error) {
-        check(day == LocalDate.now().toEpochDay())
-        habitDays.recordQuantity(id, day, count, confirm)
+    fun setQuantity(id: Long, day: Long, count: Int, confirm: Boolean, past: Boolean = false) =
+        write(R.string.habit_save_error) {
+            check(writableHabitDay(day, past))
+            habitDays.recordQuantity(id, day, count, confirm)
+        }
+
+    fun setFallback(id: Long, day: Long, mark: Boolean, past: Boolean = false) =
+        write(R.string.habit_save_error) {
+            check(writableHabitDay(day, past))
+            habitDays.recordFallback(id, day, mark)
+        }
+
+    private fun writableHabitDay(day: Long, past: Boolean): Boolean {
+        val today = LocalDate.now().toEpochDay()
+        return if (past) day < today else day == today
     }
 
-    fun setFallback(id: Long, day: Long, mark: Boolean) = write(R.string.habit_save_error) {
-        check(day == LocalDate.now().toEpochDay())
-        habitDays.recordFallback(id, day, mark)
+    fun markPast(id: Long, day: Long) = write(R.string.habit_mark_error) {
+        if (!habitDays.markPast(id, day, LocalDate.now().toEpochDay())) showNotice(R.string.habit_mark_exists)
     }
 
     fun savePause(pause: HabitPause, replacing: Long?) = write(R.string.habit_save_error) {
@@ -350,10 +375,11 @@ internal class HabitsViewModel(application: Application) : AndroidViewModel(appl
         }
     }
 
-    fun saveManualTime(habitId: Long, date: LocalDate, durationMillis: Long, sessionId: String?) {
+    fun saveManualTime(editor: Screen.EditTime, date: LocalDate, durationMillis: Long, sessionId: String?) {
         write(R.string.time_save_error) {
-            app.timers.saveManual(habitId, date, durationMillis, sessionId)
-            if (screen == Screen.EditTime(habitId, sessionId)) goBack()
+            editor.pastDay?.let { check(date.toEpochDay() == it && writableHabitDay(it, past = true)) }
+            app.timers.saveManual(editor.habitId, date, durationMillis, sessionId)
+            if (screen == editor) goBack()
         }
     }
 

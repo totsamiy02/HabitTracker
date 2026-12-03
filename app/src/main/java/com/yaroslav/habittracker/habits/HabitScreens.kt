@@ -193,6 +193,7 @@ internal fun HabitDetailsScreen(
     changeReminder: () -> Unit,
     markToday: () -> Unit,
     undoToday: () -> Unit,
+    markPast: () -> Unit,
     openTimer: () -> Unit,
     addTime: () -> Unit,
     history: () -> Unit,
@@ -332,6 +333,9 @@ internal fun HabitDetailsScreen(
             }
         }
         if (!archived) {
+            OutlinedButton(markPast, Modifier.fillMaxWidth(), enabled = !writing) {
+                Text(stringResource(R.string.habit_mark_past))
+            }
             if (!paused) HabitPauseCard(progress, writing, editPause, cancelPause)
             OutlinedButton(flexibleSettings, Modifier.fillMaxWidth(), enabled = !writing) {
                 Text(stringResource(R.string.habit_flex_settings))

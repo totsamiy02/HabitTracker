@@ -18,6 +18,10 @@
     <string name="habit_done">Выполнено</string>
     <string name="habit_done_today">Выполнено сегодня</string>
     <string name="habit_mark_today">Отметить сегодня</string>
+    <string name="habit_mark_past">Отметить за другой день</string>
+    <string name="habit_past_save">Отметить выполнение</string>
+    <string name="habit_past_done">Этот день уже отмечен</string>
+    <string name="habit_past_paused">В этот день привычка была на паузе.</string>
     <string name="habit_mark_hint">Коснись клетки с плюсом</string>
     <string name="habits_load_error">Не удалось загрузить привычки.</string>
     <string name="habit_save_error">Не удалось сохранить привычку.</string>

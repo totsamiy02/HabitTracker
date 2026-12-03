@@ -5,6 +5,14 @@ import androidx.room.withTransaction
 internal class HabitDayRepository(private val database: HabitDatabase) {
     private val dao = database.habits()
 
+    suspend fun markPast(id: Long, day: Long, today: Long) = database.withTransaction {
+        require(day in habitEntryDays && day < today)
+        val record = requireNotNull(dao.record(id))
+        check(!record.habit.archived && record.habit.canMarkSimply && record.pauses.none { it.covers(day) })
+        if (day in record.completedDates()) return@withTransaction false
+        dao.mark(HabitCompletion(id, day)) != -1L
+    }
+
     suspend fun recordQuantity(id: Long, day: Long, count: Int, confirmLimit: Boolean) = database.withTransaction {
         require(day in habitEntryDays && count in 0..MAX_HABIT_QUANTITY)
         val habit = activeHabit(id, day)

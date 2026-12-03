@@ -172,6 +172,70 @@ private fun HistoryRow(title: String, hint: String?, end: String? = null, open: 
 }
 
 @Composable
+internal fun PastHabitDayScreen(
+    record: HabitRecord,
+    selectedDay: Long,
+    today: LocalDate,
+    writing: Boolean,
+    selectDate: (LocalDate) -> Unit,
+    mark: (Long) -> Unit,
+    recordQuantity: (Long, Int, Boolean) -> Unit,
+    markFallback: (Long, Boolean) -> Unit,
+    addTime: (Long) -> Unit,
+) {
+    val latest = today.minusDays(1)
+    var choosing by rememberSaveable { mutableStateOf(false) }
+    val day = selectedDay.coerceAtMost(latest.toEpochDay())
+    val date = LocalDate.ofEpochDay(day)
+    val progress = remember(record, day) { record.progress(day) }
+    val habit = progress.habit
+
+    ScreenContent(Modifier.imePadding()) {
+        Text(habit.name, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+        OutlinedButton({ choosing = true }, Modifier.fillMaxWidth(), enabled = !writing) {
+            Text(stringResource(R.string.date) + " · " + date.historyLabel())
+        }
+        if (progress.completedToday) {
+            Text(stringResource(R.string.habit_past_done), color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold)
+        }
+        when {
+            habit.archived -> Text(stringResource(R.string.habit_archived))
+            progress.pauseToday != null -> Text(stringResource(R.string.habit_past_paused))
+            else -> {
+                if (habit.targetMinutes != null) {
+                    HabitDayProgress(progress)
+                    if (!progress.completedToday) {
+                        Button({ addTime(day) }, Modifier.fillMaxWidth(), enabled = !writing) {
+                            Text(stringResource(R.string.add_time))
+                        }
+                    }
+                } else if (habit.canMarkSimply && !progress.completedToday) {
+                    Button({ mark(day) }, Modifier.fillMaxWidth(), enabled = !writing) {
+                        Text(stringResource(R.string.habit_past_save))
+                    }
+                }
+                habit.quantityGoal?.let { goal ->
+                    HabitQuantityCard(progress, goal, writing) { count, confirm ->
+                        recordQuantity(day, count, confirm)
+                    }
+                }
+                habit.fallbackRule?.let { rule ->
+                    HabitFallbackCard(progress, rule, writing) { markFallback(day, it) }
+                }
+            }
+        }
+    }
+
+    if (choosing) {
+        DayPicker(date, latest, dismiss = { choosing = false }) {
+            choosing = false
+            selectDate(it)
+        }
+    }
+}
+
+@Composable
 internal fun ManualTimeScreen(
     habit: Habit,
     session: FocusSession?,
@@ -179,8 +243,11 @@ internal fun ManualTimeScreen(
     writing: Boolean,
     save: (LocalDate, Long) -> Unit,
     remove: (() -> Unit)?,
+    pastDay: Long? = null,
 ) {
-    var day by rememberSaveable(session?.id) { mutableStateOf(session?.day ?: today.toEpochDay()) }
+    var day by rememberSaveable(session?.id, pastDay) {
+        mutableStateOf(session?.day ?: pastDay ?: today.toEpochDay())
+    }
     var minutes by rememberSaveable(session?.id) {
         mutableStateOf(session?.let { (it.durationMillis / 60_000L).toString() }.orEmpty())
     }
@@ -196,8 +263,12 @@ internal fun ManualTimeScreen(
 
     ScreenContent(Modifier.imePadding()) {
         Text(habit.name, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
-        OutlinedButton({ choosing = true }, Modifier.fillMaxWidth(), enabled = !writing) {
+        if (pastDay != null) {
             Text(stringResource(R.string.date) + " · " + date.historyLabel())
+        } else {
+            OutlinedButton({ choosing = true }, Modifier.fillMaxWidth(), enabled = !writing) {
+                Text(stringResource(R.string.date) + " · " + date.historyLabel())
+            }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedTextField(minutes, { if (it.length <= 4 && it.all(Char::isDigit)) minutes = it },

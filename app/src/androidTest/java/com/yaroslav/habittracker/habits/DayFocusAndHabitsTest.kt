@@ -82,6 +82,42 @@ class DayFocusAndHabitsTest {
     }
 
     @Test
+    fun pastMarksRespectDatesAndSurviveBackupAndRestore() = withDatabase { db ->
+        val dao = db.habits()
+        val days = HabitDayRepository(db)
+        val id = dao.insert(Habit(name = "Зарядка", description = "",
+            fallbackRule = FallbackRule("Не успеваю", "Разминка", true)))
+        val quantity = dao.insert(Habit(name = "Чтение", description = "", quantityGoal = QuantityGoal(10, "стр.", false)))
+        days.savePause(HabitPause(id, day - 4, day - 4), day - 5, null)
+        days.recordFallback(id, day - 3, true)
+        days.recordQuantity(quantity, day - 2, 10, false)
+
+        assertTrue(days.markPast(id, day - 1, day))
+        assertTrue(days.markPast(id, day - 2, day))
+        assertFalse(days.markPast(id, day - 1, day))
+        assertFalse(days.markPast(id, day - 3, day))
+        assertTrue(runCatching { days.markPast(id, day - 4, day) }.isFailure)
+        assertTrue(runCatching { days.markPast(id, day, day) }.isFailure)
+        assertTrue(runCatching { days.markPast(id, day + 1, day) }.isFailure)
+        assertTrue(runCatching { days.markPast(quantity, day - 1, day) }.isFailure)
+
+        val record = checkNotNull(dao.observeRecord(id).first())
+        assertFalse(record.progress(day).completedToday)
+        assertEquals(3, record.progress(day).completedDays)
+        assertEquals(listOf(day - 1, day - 2), record.progress(day).marks)
+        assertTrue(record.progress(day - 1).completedToday)
+        assertTrue(record.progress(day - 3).completedToday)
+
+        dao.setArchived(id, true)
+        assertTrue(runCatching { days.markPast(id, day - 5, day) }.isFailure)
+        val snapshot = dao.snapshot()
+        val restored = readBackup(snapshot.toBackupDocument().byteInputStream()).snapshot
+        val restore = RestoreRepository(db)
+        assertEquals(RestoreResult.Applied, restore.replace(restored, restore.counts()))
+        assertEquals(snapshot, dao.snapshot())
+    }
+
+    @Test
     fun arbitraryCellPlacementUsesOneDayAndRetainsPositionAcrossPatternsAndGrowth() = withDatabase { db ->
         val dao = db.habits()
         val days = HabitDayRepository(db)

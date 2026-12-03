@@ -223,6 +223,10 @@ interface HabitDao {
     @Query("SELECT * FROM habits WHERE id = :id")
     suspend fun record(id: Long): HabitRecord?
 
+    @Transaction
+    @Query("SELECT * FROM habits WHERE id = :id")
+    fun observeRecord(id: Long): Flow<HabitRecord?>
+
     @Query("SELECT * FROM habits WHERE id = :id")
     suspend fun find(id: Long): Habit?
 

@@ -26,8 +26,10 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -53,6 +55,7 @@ import com.yaroslav.habittracker.habits.HabitsState
 import com.yaroslav.habittracker.habits.HabitsViewModel
 import com.yaroslav.habittracker.habits.HistoryScreen
 import com.yaroslav.habittracker.habits.ManualTimeScreen
+import com.yaroslav.habittracker.habits.PastHabitDayScreen
 import com.yaroslav.habittracker.habits.Screen
 import com.yaroslav.habittracker.habits.Tab
 import com.yaroslav.habittracker.planning.EntryKind
@@ -275,6 +278,7 @@ private fun HabitTrackerApp(
                 is Screen.TaskProject -> R.string.task_project
                 Screen.TaskProjects -> R.string.task_projects
                 is Screen.History -> R.string.habit_history
+                is Screen.PastHabitDay -> R.string.habit_mark_past
                 is Screen.EditTime -> if (screen.sessionId == null) R.string.add_time else R.string.edit_time
                 Screen.AllHabits -> R.string.all_habits
                 Screen.BulkMark -> R.string.bulk_mark
@@ -435,6 +439,7 @@ private fun HabitTrackerApp(
                         changeReminder = { habits.open(Screen.HabitReminder(screen.id)) },
                         markToday = { habits.markToday(screen.id) },
                         undoToday = { habits.setMark(screen.id, LocalDate.now(), complete = false) },
+                        markPast = { habits.openPastHabitDay(screen.id) },
                         openTimer = { openTimer(screen.id) },
                         addTime = { habits.open(Screen.EditTime(screen.id)) },
                         history = { habits.open(Screen.History(screen.id)) },
@@ -526,6 +531,29 @@ private fun HabitTrackerApp(
                         habits.setMosaicTemplate(screen.id, template)
                     }
                 }
+                is Screen.PastHabitDay -> {
+                    var attempt by remember(screen.id) { mutableIntStateOf(0) }
+                    val query = remember(screen.id, attempt) { habits.observeHabitRecord(screen.id) }
+                    val result by query.collectAsStateWithLifecycle(initialValue = null)
+                    val record = result?.getOrNull()
+                    when {
+                        result == null -> LoadingScreen()
+                        record == null -> ErrorScreen(R.string.habits_load_error) { attempt++ }
+                        else -> PastHabitDayScreen(
+                            record = record,
+                            selectedDay = screen.day,
+                            today = today,
+                            selectDate = habits::selectPastHabitDay,
+                            writing = habits.writing,
+                            mark = { habits.markPast(screen.id, it) },
+                            recordQuantity = { day, count, confirm ->
+                                habits.setQuantity(screen.id, day, count, confirm, past = true)
+                            },
+                            markFallback = { day, mark -> habits.setFallback(screen.id, day, mark, past = true) },
+                            addTime = { habits.open(Screen.EditTime(screen.id, pastDay = it)) },
+                        )
+                    }
+                }
                 is Screen.History -> WhenHabitLoaded(dailyState, screen.id, habits) { date, progress ->
                     HistoryScreen(progress, date, habits.writing,
                         changeMark = { day, checked, previous -> habits.setMark(screen.id, day, checked, previous) },
@@ -535,8 +563,10 @@ private fun HabitTrackerApp(
                 is Screen.EditTime -> WhenHabitLoaded(dailyState, screen.habitId, habits) { date, progress ->
                     val session = progress.sessions.firstOrNull { it.id == screen.sessionId }
                     ManualTimeScreen(progress.habit, session, date, habits.writing,
-                        save = { day, duration -> habits.saveManualTime(screen.habitId, day, duration, session?.id) },
-                        remove = session?.let { { habits.removeSession(screen.habitId, it.id) } })
+                        save = { day, duration -> habits.saveManualTime(screen, day, duration, session?.id) },
+                        remove = session?.let { { habits.removeSession(screen.habitId, it.id) } },
+                        pastDay = screen.pastDay,
+                    )
                 }
                 Screen.AllHabits -> WhenHabitsLoaded(dailyState, habits::retry) { state ->
                     AllHabitsScreen(
