@@ -59,6 +59,7 @@ internal fun HistoryScreen(
     var selectedMark by rememberSaveable { mutableStateOf<Long?>(null) }
     val timed = progress.habit.targetMinutes != null
     val archived = progress.habit.archived
+    val missedDates = progress.mosaicDays.orEmpty().filter { it.missed }.mapTo(hashSetOf()) { it.day }
 
     ScreenContent {
         Text(progress.habit.name, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
@@ -77,7 +78,9 @@ internal fun HistoryScreen(
             }
         }
 
-        if (progress.marks.isEmpty() && progress.sessions.isEmpty() && progress.logs.isEmpty() && progress.pauses.isEmpty()) {
+        if (progress.marks.isEmpty() && progress.sessions.isEmpty() && progress.pauses.isEmpty() &&
+            progress.logs.none { it.day in missedDates || it.quantity != null || it.fallback != null }
+        ) {
             Text(stringResource(R.string.history_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (progress.marks.isNotEmpty()) {
@@ -92,6 +95,7 @@ internal fun HistoryScreen(
         }
         for (log in progress.logs) {
             val day = LocalDate.ofEpochDay(log.day).historyLabel()
+            if (log.day in missedDates) HistoryRow(day, stringResource(R.string.habit_missed), open = null)
             log.quantity?.let { count ->
                 val goal = progress.habit.quantityGoal
                 val hint = when {
@@ -179,6 +183,7 @@ internal fun PastHabitDayScreen(
     writing: Boolean,
     selectDate: (LocalDate) -> Unit,
     mark: (Long) -> Unit,
+    setMissed: (Long, Boolean) -> Unit,
     recordQuantity: (Long, Int, Boolean) -> Unit,
     markFallback: (Long, Boolean) -> Unit,
     addTime: (Long) -> Unit,
@@ -198,11 +203,19 @@ internal fun PastHabitDayScreen(
         if (progress.completedToday) {
             Text(stringResource(R.string.habit_past_done), color = MaterialTheme.colorScheme.primary,
                 fontWeight = FontWeight.SemiBold)
+        } else if (progress.missedToday) {
+            Text(stringResource(R.string.habit_missed), color = MaterialTheme.colorScheme.error,
+                fontWeight = FontWeight.SemiBold)
         }
         when {
             habit.archived -> Text(stringResource(R.string.habit_archived))
             progress.pauseToday != null -> Text(stringResource(R.string.habit_past_paused))
             else -> {
+                if (!progress.completedToday) {
+                    OutlinedButton({ setMissed(day, !progress.missedToday) }, Modifier.fillMaxWidth(), enabled = !writing) {
+                        Text(stringResource(if (progress.missedToday) R.string.habit_undo_missed else R.string.habit_mark_missed))
+                    }
+                }
                 if (habit.targetMinutes != null) {
                     HabitDayProgress(progress)
                     if (!progress.completedToday) {

@@ -97,4 +97,17 @@
     <string name="reminders_save_error">Не удалось сохранить напоминание</string>
     <string name="reminders_permission_unavailable">Уведомления выключены. Напоминание сохранится и заработает после разрешения Android.</string>
     <string name="reminders_permission_description">Разреши уведомления Android, чтобы получать напоминания в выбранное время.</string>
+    <string name="reminders_status_title">Проверить напоминания</string>
+    <string name="reminders_status_subtitle">Разрешения и тестовое уведомление</string>
+    <string name="reminders_enabled">Уведомления включены</string>
+    <string name="reminders_exact_ready">Точные будильники разрешены</string>
+    <string name="reminders_exact_delayed">Точные будильники недоступны. Android может доставить напоминание позже.</string>
+    <string name="reminders_exact_settings">Будильники и напоминания</string>
+    <string name="reminders_test_button">Запустить тест на 10 секунд</string>
+    <string name="reminders_test_notice">Тестовое напоминание</string>
+    <string name="reminders_test_success">HabitTracker доставил уведомление через системный будильник.</string>
+    <string name="reminders_test_scheduled">Тест запланирован. Сверни приложение и проверь шторку уведомлений. При ограничениях Android тест может прийти позже.</string>
+    <string name="reminders_test_failed">Не удалось запланировать тест. Проверь разрешения HabitTracker.</string>
+    <string name="reminders_app_settings">Настройки HabitTracker</string>
+    <string name="reminders_xiaomi_help">Если тест приходит с задержкой, проверь фоновый автозапуск и ограничения батареи для HabitTracker в настройках HyperOS.</string>
 </resources>

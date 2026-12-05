@@ -507,7 +507,7 @@ private fun CalendarProgressCard(progress: HabitProgress) {
             Mosaic(
                 progress.completedDays,
                 Modifier.size(54.dp),
-                emphasizeLast = progress.completedToday,
+                emphasizeDay = progress.today.takeIf { progress.completedToday },
                 layout = layout,
             )
         }

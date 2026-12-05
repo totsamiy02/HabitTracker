@@ -42,8 +42,10 @@ internal data class PlanSchedule(val plans: List<DayPlan>, val skips: Set<PlanSk
         .map { it.copy(day = day) }
         .toList()
 
+    fun remindersAfter(now: ZonedDateTime): List<PlanReminder> = plans.mapNotNull { nextReminder(it, now) }
+
     fun nextReminders(now: ZonedDateTime): List<PlanReminder> {
-        val candidates = plans.mapNotNull { nextReminder(it, now) }
+        val candidates = remindersAfter(now)
         val earliest = candidates.minOfOrNull { it.atMillis } ?: return emptyList()
         return candidates.filter { it.atMillis == earliest }
     }

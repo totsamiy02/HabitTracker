@@ -76,13 +76,7 @@
     <string name="habit_pause_hint">Во время паузы напоминания отключены. Эти дни не считаются пропущенными. История и мозаика сохраняются.</string>
     <string name="habit_pause_bad_dates">Проверь даты. Конец паузы должен быть в день её начала или позже.</string>
 
-    <string name="mosaic_arrange">Выбрать клетки</string>
-    <string name="mosaic_arrange_mark">Нажми на любую пустую клетку, чтобы отметить сегодняшний день.</string>
-    <string name="mosaic_arrange_move">Нажми на закрашенную клетку, затем на пустую, чтобы её переместить.</string>
-    <string name="mosaic_arrange_target">Нажми на пустую клетку. Можно также выбрать другую закрашенную.</string>
-    <string name="mosaic_arrange_earn">Выполни привычку, чтобы получить первую клетку.</string>
-    <string name="mosaic_arrange_selection">Клетка %1$d</string>
-    <string name="mosaic_arrange_picker">По номеру</string>
-    <string name="mosaic_arrange_cell">Номер клетки от 1 до %1$d</string>
-    <string name="mosaic_arrange_pick">Выбрать клетку</string>
+    <string name="mosaic_arrange">Переставить отметки</string>
+    <string name="mosaic_arrange_move">Коснись отметки, которую хочешь перенести.</string>
+    <string name="mosaic_arrange_target">Коснись пустой клетки для переноса.</string>
 </resources>

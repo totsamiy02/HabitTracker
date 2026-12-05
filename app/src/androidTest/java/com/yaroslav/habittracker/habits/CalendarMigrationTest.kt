@@ -388,6 +388,33 @@ class CalendarMigrationTest {
         Unit
     }
 
+    @Test
+    fun versionTwelveKeepsFlexibleLogsAndExistingMosaicOrder() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "mosaic-day-migration-${UUID.randomUUID()}.db"
+        try {
+            context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { old ->
+                createSchema(old, readSchema(12), 12)
+                old.execSQL("INSERT INTO habits (id, name, description, mosaicOrder) VALUES (9, 'Reading', '', 'growing_square:1=12,12=1')")
+                old.execSQL("INSERT INTO habit_completions (habitId, day) VALUES (9, 20000)")
+                old.execSQL("INSERT INTO habit_day_logs (habitId, day, quantity, quantityUnit, quantityMet, limitConfirmed, fallbackMet) VALUES (9, 20001, 7, 'pages', 0, 0, 0)")
+            }
+            val database = Room.databaseBuilder(context, HabitDatabase::class.java, name).build()
+            try {
+                val progress = checkNotNull(database.habits().record(9)).progress(20_001)
+                assertEquals(7, progress.logToday?.quantity)
+                assertEquals(false, progress.missedToday)
+                assertEquals(20_000L, progress.mosaicLayout().markAt(12)?.day)
+                assertEquals(1, progress.completedDays)
+            } finally {
+                database.close()
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
+        Unit
+    }
+
     private fun readSchema(version: Int): JSONObject {
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
         val schemaPath = "com.yaroslav.habittracker.habits.HabitDatabase/$version.json"

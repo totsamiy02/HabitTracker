@@ -1,13 +1,13 @@
 package com.yaroslav.habittracker.habits
 
-private const val MAX_CELL = 1_000_000L
+internal const val MAX_MOSAIC_CELL = 1_000_000L
 
 /** Keys are stable layout cell numbers and values are the days that fill them. */
 internal class MosaicOrder private constructor(private val patterns: Map<MosaicTemplate, Map<Long, Long>>) {
     fun forPattern(pattern: MosaicTemplate): Map<Long, Long> = patterns[pattern].orEmpty()
 
     fun swap(pattern: MosaicTemplate, from: Long, to: Long): MosaicOrder {
-        require(from in 1..MAX_CELL && to in 1..MAX_CELL)
+        require(from in 1..MAX_MOSAIC_CELL && to in 1..MAX_MOSAIC_CELL)
         val cells = forPattern(pattern).toMutableMap()
         val previous = cells[from] ?: from
         val next = cells[to] ?: to
@@ -38,7 +38,7 @@ internal class MosaicOrder private constructor(private val patterns: Map<MosaicT
                     val numbers = pair.split('=', limit = 2)
                     val cell = numbers.first().toLongOrNull() ?: return null
                     val day = numbers.getOrNull(1)?.toLongOrNull() ?: return null
-                    if (cell !in 1..MAX_CELL || day !in 1..MAX_CELL || cell == day || cells.put(cell, day) != null) {
+                    if (cell !in 1..MAX_MOSAIC_CELL || day !in 1..MAX_MOSAIC_CELL || cell == day || cells.put(cell, day) != null) {
                         return null
                     }
                 }

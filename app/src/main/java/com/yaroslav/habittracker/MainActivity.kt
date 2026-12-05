@@ -60,6 +60,7 @@ import com.yaroslav.habittracker.habits.Screen
 import com.yaroslav.habittracker.habits.Tab
 import com.yaroslav.habittracker.planning.EntryKind
 import com.yaroslav.habittracker.planning.HabitReminderScreen
+import com.yaroslav.habittracker.planning.ReminderStatusScreen
 import com.yaroslav.habittracker.planning.OPEN_PLAN_CALENDAR
 import com.yaroslav.habittracker.planning.OPEN_ENTRY_REMINDER
 import com.yaroslav.habittracker.planning.entryReminder
@@ -284,6 +285,7 @@ private fun HabitTrackerApp(
                 Screen.BulkMark -> R.string.bulk_mark
                 is Screen.Timer -> if (active == null && timer.saved == null) R.string.timer_new else R.string.timer
                 Screen.Updates -> R.string.app_update
+                Screen.ReminderStatus -> R.string.reminders_status_title
                 Screen.Export -> R.string.export_data
                 Screen.Restore -> R.string.restore_title
                 Screen.Week -> R.string.stats_title
@@ -402,6 +404,7 @@ private fun HabitTrackerApp(
                     }
                     Tab.Settings -> SettingsScreen(
                         openUpdates = { habits.open(Screen.Updates) },
+                        openReminders = { habits.open(Screen.ReminderStatus) },
                         openExport = { habits.open(Screen.Export) },
                         openRestore = { habits.open(Screen.Restore) },
                         openAutomatic = { habits.open(Screen.AutomaticBackup) },
@@ -430,7 +433,9 @@ private fun HabitTrackerApp(
                         saveWeekly = { goal, saved -> habits.setWeeklyGoal(screen.id, goal, saved) },
                         changeMosaic = { habits.open(Screen.MosaicPicker(screen.id)) },
                         arrangeMosaic = { habits.open(Screen.MosaicArrange(screen.id)) },
-                        placeCell = { cell -> habits.placeMosaicCell(screen.id, progress.today, progress.habit.mosaicPattern, null, cell) },
+                        editCell = { cell, displayedDay, missed ->
+                            habits.editMosaicCell(screen.id, progress.today, progress.habit.mosaicPattern, cell, displayedDay, missed)
+                        },
                         flexibleSettings = { habits.open(Screen.HabitFlex(screen.id)) },
                         editPause = { habits.open(Screen.HabitPauseEditor(screen.id, it)) },
                         cancelPause = { habits.cancelPause(screen.id, it) },
@@ -439,12 +444,14 @@ private fun HabitTrackerApp(
                         changeReminder = { habits.open(Screen.HabitReminder(screen.id)) },
                         markToday = { habits.markToday(screen.id) },
                         undoToday = { habits.setMark(screen.id, LocalDate.now(), complete = false) },
+                        setMissed = { habits.setMissed(screen.id, progress.today, it) },
                         markPast = { habits.openPastHabitDay(screen.id) },
                         openTimer = { openTimer(screen.id) },
                         addTime = { habits.open(Screen.EditTime(screen.id)) },
                         history = { habits.open(Screen.History(screen.id)) },
                     )
                 }
+                Screen.ReminderStatus -> ReminderStatusScreen()
                 is Screen.HabitReminder -> WhenHabitLoaded(dailyState, screen.id, habits) { _, progress ->
                     HabitReminderScreen(progress.habit, habits.writing) { habits.setReminder(screen.id, it) }
                 }
@@ -546,6 +553,7 @@ private fun HabitTrackerApp(
                             selectDate = habits::selectPastHabitDay,
                             writing = habits.writing,
                             mark = { habits.markPast(screen.id, it) },
+                            setMissed = { day, missed -> habits.setMissed(screen.id, day, missed) },
                             recordQuantity = { day, count, confirm ->
                                 habits.setQuantity(screen.id, day, count, confirm, past = true)
                             },

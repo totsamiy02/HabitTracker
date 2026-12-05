@@ -60,7 +60,7 @@ import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal const val BACKUP_FORMAT = 12
+internal const val BACKUP_FORMAT = 13
 private const val MAX_BACKUP_BYTES = 8L * 1024 * 1024
 private const val MAX_JSON_DEPTH = 16
 
@@ -299,9 +299,12 @@ internal fun readBackup(input: InputStream): BackupPayload {
             limitConfirmed = log.flag("limitConfirmed"),
             fallback = log.optionalText("fallback", HABIT_RULE_LIMIT),
             fallbackMet = log.flag("fallbackMet"),
+            mosaicSlot = if (version >= 13L) log.optionalNumber("mosaicSlot") else null,
+            missed = version >= 13L && log.flag("missed"),
         ).also { verify(it.isValid()) }
     } else emptyList()
     unique(habitLogs.map { it.habitId to it.day })
+    unique(habitLogs.mapNotNull { log -> log.mosaicSlot?.let { log.habitId to it } })
 
     val habitPauses = if (version >= 11L) root.objects("habitPauses").map { pause ->
         HabitPause(pause.id("habitId").relatedTo(habitIds), pause.date("start"), pause.date("end"))

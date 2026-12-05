@@ -1,6 +1,12 @@
 <resources>
     <string name="mosaic_picker">Рисунок мозаики</string>
-    <string name="mosaic_change">Сменить рисунок</string>
+    <string name="mosaic_pattern_action">Рисунок</string>
+    <string name="mosaic_gestures">Одно касание закрашивает клетку, два ставят крестик. Касание отмеченной клетки снимает отметку.</string>
+    <string name="mosaic_skip_gesture">Два касания пустой клетки ставят крестик. Касание крестика снимает пропуск.</string>
+    <string name="habit_another_date">Другая дата</string>
+    <string name="habit_missed">Пропущено</string>
+    <string name="habit_mark_missed">Пропуск</string>
+    <string name="habit_undo_missed">Снять пропуск</string>
     <string name="mosaic_save">Сохранить рисунок</string>
     <string name="mosaic_saved">Рисунок сохранён</string>
     <string name="mosaic_preview">Предпросмотр</string>

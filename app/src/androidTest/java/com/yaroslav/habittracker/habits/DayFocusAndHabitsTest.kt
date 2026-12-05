@@ -118,6 +118,52 @@ class DayFocusAndHabitsTest {
     }
 
     @Test
+    fun missedDaysOccupyTheirCellsAndCanBeRemovedWithoutMovingNeighbors() = withDatabase { db ->
+        val dao = db.habits()
+        val days = HabitDayRepository(db)
+        val habit = dao.insert(Habit(name = "Прогулка", description = ""))
+        val pattern = MosaicTemplate.Square
+        assertTrue(days.markPast(habit, day - 1, day))
+
+        days.editMosaicCell(habit, day, pattern, 12, displayedDay = null, missed = true)
+        val missed = checkNotNull(dao.record(habit)).progress(day)
+        assertTrue(missed.missedToday)
+        assertEquals(1, missed.completedDays)
+        assertEquals(MosaicDay(day, 2, true), missed.mosaicLayout().markAt(12))
+
+        days.editMosaicCell(habit, day, pattern, 13, displayedDay = null, missed = false)
+        assertEquals(1, checkNotNull(dao.record(habit)).progress(day).completedDays)
+
+        days.setMissed(habit, day - 2, day, true)
+        assertTrue(checkNotNull(dao.record(habit)).progress(day - 2).missedToday)
+        assertFalse(checkNotNull(dao.record(habit)).progress(day).weekCompletedDays.contains(day - 2))
+
+        val snapshot = dao.snapshot()
+        val restored = readBackup(snapshot.toBackupDocument().byteInputStream()).snapshot
+        val restore = RestoreRepository(db)
+        assertEquals(RestoreResult.Applied, restore.replace(restored, restore.counts()))
+        assertEquals(snapshot, dao.snapshot())
+        assertEquals(day, checkNotNull(dao.record(habit)).progress(day).mosaicLayout().markAt(12)?.day)
+
+        days.editMosaicCell(habit, day, pattern, 12, displayedDay = day, missed = true)
+        val cleared = checkNotNull(dao.record(habit)).progress(day)
+        assertFalse(cleared.missedToday)
+        assertFalse(cleared.mosaicLayout().isOccupied(12))
+        assertEquals(day - 1, cleared.mosaicLayout().markAt(1)?.day)
+
+        days.editMosaicCell(habit, day, pattern, 14, displayedDay = null, missed = false)
+        val filled = checkNotNull(dao.record(habit)).progress(day)
+        assertTrue(filled.completedToday)
+        assertEquals(2, filled.completedDays)
+        assertEquals(day, filled.mosaicLayout().markAt(14)?.day)
+        days.editMosaicCell(habit, day, pattern, 1, displayedDay = day - 1, missed = false)
+        val afterUndo = checkNotNull(dao.record(habit)).progress(day)
+        assertEquals(1, afterUndo.completedDays)
+        assertFalse(afterUndo.mosaicLayout().isOccupied(1))
+        assertEquals(day, afterUndo.mosaicLayout().markAt(14)?.day)
+    }
+
+    @Test
     fun arbitraryCellPlacementUsesOneDayAndRetainsPositionAcrossPatternsAndGrowth() = withDatabase { db ->
         val dao = db.habits()
         val days = HabitDayRepository(db)

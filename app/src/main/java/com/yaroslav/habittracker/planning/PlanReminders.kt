@@ -36,7 +36,9 @@ internal const val OPEN_PLAN_CALENDAR = "com.yaroslav.habittracker.OPEN_PLAN_CAL
 internal const val PLAN_REMINDER_CHANNEL = "plan_reminders"
 private const val FIRE_PLAN_REMINDER = "com.yaroslav.habittracker.FIRE_PLAN_REMINDER"
 private const val EXPECTED_AT = "plan_reminder_expected_at"
-private const val MAX_LATE_MILLIS = 60 * 60_000L
+private const val MAX_LATE_MILLIS = 24 * 60 * 60_000L
+private const val FIRE_TEST_REMINDER = "com.yaroslav.habittracker.FIRE_TEST_REMINDER"
+private const val TEST_DELAY_MILLIS = 10_000L
 private const val REMINDER_NOTICE_ID = 23
 
 internal fun Intent.reminderDate(): LocalDate? {
@@ -58,6 +60,18 @@ internal fun remindersEnabled(context: Context, channel: String = PLAN_REMINDER_
     val notifications = context.getSystemService(NotificationManager::class.java)
     return reminderPermissionGranted(context) && notifications.areNotificationsEnabled() &&
         notifications.getNotificationChannel(channel)?.importance != NotificationManager.IMPORTANCE_NONE
+}
+
+internal fun exactRemindersAllowed(context: Context): Boolean =
+    Build.VERSION.SDK_INT < 31 || context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+
+internal fun ensureReminderChannel(context: Context, channel: String) {
+    val name = if (channel == PLAN_REMINDER_CHANNEL) R.string.plan_reminder_channel else R.string.reminders_channel
+    context.getSystemService(NotificationManager::class.java).createNotificationChannel(
+        NotificationChannel(channel, context.getString(name), NotificationManager.IMPORTANCE_DEFAULT).apply {
+            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+        },
+    )
 }
 
 internal class ReminderScheduler(private val context: Context, private val database: HabitDatabase) {
@@ -97,12 +111,13 @@ internal class ReminderScheduler(private val context: Context, private val datab
         val entriesAllowed = remindersEnabled(context, ENTRY_REMINDER_CHANNEL)
         val plans = if (remindersEnabled(context)) inventory() else null
         val expectedAt = scheduledAt
-        val age = now.toInstant().toEpochMilli() - expectedAt
-        if (expectedAt > 0 && age in 0..MAX_LATE_MILLIS) {
-            val cutoff = Instant.ofEpochMilli(expectedAt - 1).atZone(now.zone)
-            plans?.nextReminders(cutoff)?.filter { it.atMillis == expectedAt }?.forEach(::notify)
+        val nowMillis = now.toInstant().toEpochMilli()
+        if (expectedAt > 0 && expectedAt <= nowMillis) {
+            val firstDue = maxOf(expectedAt - 1, nowMillis - MAX_LATE_MILLIS)
+            val cutoff = Instant.ofEpochMilli(firstDue).atZone(now.zone)
+            plans?.remindersAfter(cutoff)?.filter { it.atMillis <= nowMillis }?.forEach(::notify)
             if (entriesAllowed) {
-                entries.upcoming(cutoff, now).filter { it.atMillis == expectedAt }.forEach(entries::notify)
+                entries.upcoming(cutoff, now).filter { it.atMillis <= nowMillis }.forEach(entries::notify)
             }
         }
         entries.clean(now)
@@ -119,24 +134,58 @@ internal class ReminderScheduler(private val context: Context, private val datab
     }
 
     private fun schedule(atMillis: Long?) {
+        val previous = scheduledAt
+        if (previous != 0L && previous != atMillis) alarmManager.cancel(reminderIntent(previous))
         if (atMillis == null) {
-            alarmManager.cancel(reminderIntent(0))
             alarmState.edit().remove(EXPECTED_AT).apply()
-            return
+        } else {
+            arm(atMillis, reminderIntent(atMillis))
+            alarmState.edit().putLong(EXPECTED_AT, atMillis).apply()
         }
+    }
 
-        val pending = reminderIntent(atMillis)
-        if (Build.VERSION.SDK_INT < 31 || alarmManager.canScheduleExactAlarms()) {
+    private fun arm(atMillis: Long, pending: PendingIntent) {
+        if (exactRemindersAllowed(context)) {
             try {
                 alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMillis, pending)
-                alarmState.edit().putLong(EXPECTED_AT, atMillis).apply()
                 return
             } catch (_: SecurityException) {
-                // Alarm permission can be revoked between checking and scheduling.
+                // The system can revoke exact alarms between the check and scheduling.
             }
         }
         alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMillis, pending)
-        alarmState.edit().putLong(EXPECTED_AT, atMillis).apply()
+    }
+
+    fun scheduleTest(): Boolean {
+        if (!remindersEnabled(context, ENTRY_REMINDER_CHANNEL)) return false
+        val pending = PendingIntent.getBroadcast(
+            context, 0,
+            Intent(context, PlanReminderReceiver::class.java).setAction(FIRE_TEST_REMINDER),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        return try {
+            arm(System.currentTimeMillis() + TEST_DELAY_MILLIS, pending)
+            true
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+
+    fun showTestNotice() {
+        if (!remindersEnabled(context, ENTRY_REMINDER_CHANNEL)) return
+        ensureReminderChannel(context, ENTRY_REMINDER_CHANNEL)
+        val notice = Notification.Builder(context, ENTRY_REMINDER_CHANNEL)
+            .setSmallIcon(R.drawable.ic_timer_status)
+            .setContentTitle(context.getString(R.string.reminders_test_notice))
+            .setContentText(context.getString(R.string.reminders_test_success))
+            .setAutoCancel(true)
+            .setTimeoutAfter(5 * 60_000L)
+            .build()
+        try {
+            notifications.notify("reminder-test", REMINDER_NOTICE_ID, notice)
+        } catch (_: SecurityException) {
+            // Notification permission can change before delivery.
+        }
     }
 
     private fun reminderIntent(timestamp: Long): PendingIntent = PendingIntent.getBroadcast(
@@ -144,18 +193,13 @@ internal class ReminderScheduler(private val context: Context, private val datab
         0,
         Intent(context, PlanReminderReceiver::class.java)
             .setAction(FIRE_PLAN_REMINDER)
+            .setData(Uri.Builder().scheme("habittracker").authority("alarm").appendPath(timestamp.toString()).build())
             .putExtra(EXPECTED_AT, timestamp),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
     private fun notify(reminder: PlanReminder) {
-        notifications.createNotificationChannel(
-            NotificationChannel(
-                PLAN_REMINDER_CHANNEL,
-                context.getString(R.string.plan_reminder_channel),
-                NotificationManager.IMPORTANCE_DEFAULT,
-            ).apply { lockscreenVisibility = Notification.VISIBILITY_PRIVATE },
-        )
+        ensureReminderChannel(context, PLAN_REMINDER_CHANNEL)
         val dayUri = Uri.Builder().scheme("habittracker").authority("calendar")
             .appendPath(reminder.day.toString()).build()
         val open = PendingIntent.getActivity(
@@ -213,6 +257,10 @@ class PlanReminderReceiver : BroadcastReceiver() {
             if (ref.kind != EntryKind.Shift) service(context) { mark(ref) }
             return
         }
+        if (intent.action == FIRE_TEST_REMINDER) {
+            service(context) { showTestNotice() }
+            return
+        }
         if (intent.action != FIRE_PLAN_REMINDER) return
         val expected = intent.getLongExtra(EXPECTED_AT, 0)
         if (expected <= 0) return
@@ -224,7 +272,8 @@ class PlanReminderRefreshReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
             Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_TIME_CHANGED,
-            Intent.ACTION_TIMEZONE_CHANGED, Intent.ACTION_MY_PACKAGE_REPLACED ->
+            Intent.ACTION_TIMEZONE_CHANGED, Intent.ACTION_MY_PACKAGE_REPLACED,
+            AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED ->
                 service(context) { refresh() }
         }
     }

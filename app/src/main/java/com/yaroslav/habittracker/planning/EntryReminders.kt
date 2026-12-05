@@ -152,7 +152,8 @@ internal class EntryReminders(private val context: Context, private val database
 
     private suspend fun completed(habit: Habit, day: Long): Boolean {
         val log = habits.dayLog(habit.id, day)
-        return log?.completed == true || (habit.quantityGoal?.upperLimit == true && log?.limitConfirmed == true) ||
+        return log?.missed == true || log?.completed == true ||
+            (habit.quantityGoal?.upperLimit == true && log?.limitConfirmed == true) ||
             habits.hasMark(habit.id, day) || habit.targetMinutes?.let {
                 habits.trackedMillis(habit.id, day) >= it * 60_000L
             } == true

@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.yaroslav.habittracker.habits.Habit
 import com.yaroslav.habittracker.habits.HabitDatabase
+import com.yaroslav.habittracker.habits.HabitDayRepository
 import com.yaroslav.habittracker.tasks.ChecklistTask
 import com.yaroslav.habittracker.tasks.TaskReminder
 import com.yaroslav.habittracker.work.ShiftHours
@@ -51,6 +52,25 @@ class EntryRemindersTest {
             assertTrue(recreated.mark(forTask, ringing))
             assertEquals(day, database.tasks().find(task)?.completedDay)
             assertFalse(recreated.mark(forTask, ringing))
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun explicitMissSkipsOnlyThatDayAndClearingItRestoresTheReminder() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, HabitDatabase::class.java).build()
+        val now = ZonedDateTime.parse("2026-12-01T10:00:00Z")
+        val day = now.toLocalDate().toEpochDay()
+        try {
+            val habit = database.habits().insert(Habit(name = "Читать", description = "", reminderMinute = 660))
+            val days = HabitDayRepository(database)
+            val scheduler = EntryReminders(context, database)
+            days.setMissed(habit, day, day, true)
+            assertEquals(day + 1, scheduler.upcoming(now, now).single().ref.day)
+            days.setMissed(habit, day, day, false)
+            assertEquals(day, scheduler.upcoming(now, now).single().ref.day)
         } finally {
             database.close()
         }

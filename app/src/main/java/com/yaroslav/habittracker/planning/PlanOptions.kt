@@ -1,6 +1,7 @@
 package com.yaroslav.habittracker.planning
 
 import android.Manifest
+import android.net.Uri
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -129,7 +130,7 @@ private fun OptionPicker(title: String, selection: String, choices: List<Pair<St
 }
 
 @Composable
-internal fun ReminderPermission(channel: String = PLAN_REMINDER_CHANNEL) {
+internal fun ReminderPermission(channel: String = PLAN_REMINDER_CHANNEL, showTiming: Boolean = true) {
     val context = LocalContext.current
     val app = context.applicationContext as HabitTrackerApplication
     val activity = remember(context) { context.activity() }
@@ -143,7 +144,10 @@ internal fun ReminderPermission(channel: String = PLAN_REMINDER_CHANNEL) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresh++ }
 
     val allowed = remember(refresh, context, channel) { remindersEnabled(context, channel) }
-    if (allowed) return
+    if (allowed) {
+        if (showTiming) ExactReminderPermission(context)
+        return
+    }
 
     val canExplain = Build.VERSION.SDK_INT >= 33 &&
         activity?.let {
@@ -163,13 +167,12 @@ internal fun ReminderPermission(channel: String = PLAN_REMINDER_CHANNEL) {
     Text(stringResource(disabledMessage), style = MaterialTheme.typography.bodySmall)
     TextButton(onClick = {
         when {
-            openSettings -> try {
-                context.startActivity(
-                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
-                )
-            } catch (_: ActivityNotFoundException) {
-                // Some system variants do not expose a separate notification settings screen.
+            openSettings -> {
+                val intent = if (app.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()) {
+                    Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_CHANNEL_ID, channel)
+                } else Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                context.openReminderSetting(intent.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
             }
             canExplain -> rationale = true
             else -> request()
@@ -191,6 +194,39 @@ internal fun ReminderPermission(channel: String = PLAN_REMINDER_CHANNEL) {
                 }) { Text(stringResource(R.string.plan_reminder_allow)) }
             },
         )
+    }
+}
+
+@Composable
+internal fun ExactReminderPermission(context: Context, showAllowed: Boolean = false) {
+    if (exactRemindersAllowed(context)) {
+        if (showAllowed) Text(stringResource(R.string.reminders_exact_ready))
+    } else {
+        Text(stringResource(R.string.reminders_exact_delayed), style = MaterialTheme.typography.bodySmall)
+        TextButton({
+            context.openReminderSetting(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
+                .setData(Uri.fromParts("package", context.packageName, null)))
+        }) { Text(stringResource(R.string.reminders_exact_settings)) }
+    }
+}
+
+internal fun Context.openReminderSetting(intent: Intent) {
+    try {
+        startActivity(intent)
+    } catch (_: ActivityNotFoundException) {
+        openAppSettings()
+    } catch (_: SecurityException) {
+        openAppSettings()
+    }
+}
+
+private fun Context.openAppSettings() {
+    val details = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+        .setData(Uri.fromParts("package", packageName, null))
+    try {
+        startActivity(details)
+    } catch (_: ActivityNotFoundException) {
+        // A system variant may omit the app details page.
     }
 }
 

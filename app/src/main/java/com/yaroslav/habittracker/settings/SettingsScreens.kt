@@ -45,6 +45,7 @@ import java.text.NumberFormat
 @Composable
 internal fun SettingsScreen(
     openUpdates: () -> Unit,
+    openReminders: () -> Unit,
     openExport: () -> Unit,
     openRestore: () -> Unit,
     openAutomatic: () -> Unit,
@@ -88,6 +89,7 @@ internal fun SettingsScreen(
 
         activeTimer?.invoke()
         SettingsRow(R.drawable.ic_update, R.string.app_update, R.string.update_subtitle, openUpdates)
+        SettingsRow(R.drawable.ic_timer_status, R.string.reminders_status_title, R.string.reminders_status_subtitle, openReminders)
         Text(stringResource(R.string.backup), style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold)
         SettingsRow(R.drawable.ic_download, R.string.export_data, R.string.export_subtitle, openExport)

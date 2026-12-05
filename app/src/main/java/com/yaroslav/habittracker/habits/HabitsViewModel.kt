@@ -51,6 +51,7 @@ internal sealed interface Screen {
     data object BulkMark : Screen
     data class Timer(val habitId: Long? = null, val plan: DayPlan? = null) : Screen
     data object Updates : Screen
+    data object ReminderStatus : Screen
     data object Export : Screen
     data object Restore : Screen
     data object Week : Screen
@@ -214,6 +215,16 @@ internal class HabitsViewModel(application: Application) : AndroidViewModel(appl
             goBack()
             showNotice(R.string.mosaic_saved)
         }
+    }
+
+    fun editMosaicCell(id: Long, day: Long, pattern: MosaicTemplate, cell: Long, displayedDay: Long?, missed: Boolean) =
+        write(R.string.habit_mark_error) {
+            check(day == LocalDate.now().toEpochDay())
+            habitDays.editMosaicCell(id, day, pattern, cell, displayedDay, missed)
+        }
+
+    fun setMissed(id: Long, day: Long, missed: Boolean) = write(R.string.habit_mark_error) {
+        habitDays.setMissed(id, day, LocalDate.now().toEpochDay(), missed)
     }
 
     fun placeMosaicCell(id: Long, day: Long, pattern: MosaicTemplate, from: Long?, to: Long) =

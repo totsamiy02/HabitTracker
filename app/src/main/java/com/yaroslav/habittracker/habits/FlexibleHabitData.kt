@@ -1,5 +1,6 @@
 package com.yaroslav.habittracker.habits
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -27,6 +28,7 @@ data class FallbackRule(val condition: String, val action: String, val counts: B
 @Entity(
     tableName = "habit_day_logs",
     primaryKeys = ["habitId", "day"],
+    indices = [Index(value = ["habitId", "mosaicSlot"], unique = true)],
     foreignKeys = [ForeignKey(entity = Habit::class, parentColumns = ["id"],
         childColumns = ["habitId"], onDelete = ForeignKey.CASCADE)],
 )
@@ -39,15 +41,18 @@ data class HabitDayLog(
     val limitConfirmed: Boolean = false,
     val fallback: String? = null,
     val fallbackMet: Boolean = false,
+    val mosaicSlot: Long? = null,
+    @ColumnInfo(defaultValue = "0") val missed: Boolean = false,
 ) {
-    internal fun isEmpty(): Boolean = quantity == null && fallback == null
+    internal fun isEmpty(): Boolean = quantity == null && fallback == null && mosaicSlot == null
     internal fun isValid(): Boolean =
         day in habitEntryDays && (quantity == null || quantity in 0..MAX_HABIT_QUANTITY) &&
             (quantityUnit == null) == (quantity == null) &&
             (quantityUnit == null || quantityUnit.isNotBlank() && quantityUnit.length <= HABIT_UNIT_LIMIT) &&
             (quantityMet == null || quantity != null) && (!limitConfirmed || quantityMet != null) &&
             (fallback == null || (fallback.isNotBlank() && fallback.length <= HABIT_RULE_LIMIT)) &&
-            (!fallbackMet || fallback != null) && !isEmpty()
+            (!fallbackMet || fallback != null) && (mosaicSlot == null || mosaicSlot in 1..MAX_MOSAIC_CELL) &&
+            (!missed || mosaicSlot != null) && !isEmpty()
 
     internal val completed: Boolean get() = quantityMet == true || fallbackMet
 }

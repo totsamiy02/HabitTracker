@@ -201,6 +201,7 @@ internal fun HabitSnapshot.toBackupDocument(): String {
                 .put("quantityMet", log.quantityMet ?: JSONObject.NULL)
                 .put("limitConfirmed", log.limitConfirmed).put("fallback", log.fallback ?: JSONObject.NULL)
                 .put("fallbackMet", log.fallbackMet)
+                .put("mosaicSlot", log.mosaicSlot ?: JSONObject.NULL).put("missed", log.missed)
         }))
         put("habitPauses", JSONArray(habitPauses.map { pause ->
             JSONObject().put("habitId", pause.habitId)

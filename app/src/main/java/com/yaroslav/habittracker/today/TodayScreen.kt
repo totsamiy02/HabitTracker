@@ -451,7 +451,7 @@ private fun TodayHabitCard(progress: HabitProgress, open: () -> Unit) {
                     }
                 }
                 WeeklyGoalLabel(progress)
-                if (target != null && progress.pauseToday == null) {
+                if (target != null && progress.pauseToday == null && !progress.missedToday) {
                     val remaining = target * 60_000L - progress.todayMillis
                     val label = if (progress.completedToday) stringResource(R.string.habit_goal_met)
                     else stringResource(R.string.today_goal_remaining, durationLabel(remaining))
@@ -462,7 +462,7 @@ private fun TodayHabitCard(progress: HabitProgress, open: () -> Unit) {
                 Mosaic(
                     progress.completedDays,
                     Modifier.size(mosaicSize),
-                    emphasizeLast = progress.completedToday,
+                    emphasizeDay = progress.today.takeIf { progress.completedToday },
                     layout = layout,
                 )
                 Text(

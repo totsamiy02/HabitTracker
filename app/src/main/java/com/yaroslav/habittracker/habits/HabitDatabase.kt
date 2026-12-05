@@ -133,9 +133,25 @@ data class HabitRecord(
             pauses = pauses.sortedByDescending { it.startDay },
             today = day,
             previousScheduledMissed = previousScheduledMissed(day, completedDates),
+            mosaicDays = mosaicDays(completedDates),
             sessions = sessions.sortedWith(compareByDescending<FocusSession> { it.day }
                 .thenByDescending { it.endedAtMillis }),
         )
+    }
+
+    private fun mosaicDays(completed: Set<Long>): List<MosaicDay> {
+        val placed = logs.mapNotNull { log ->
+            val slot = log.mosaicSlot ?: return@mapNotNull null
+            val done = log.day in completed
+            if (done || log.missed) MosaicDay(log.day, slot, missed = !done) else null
+        }
+        val slots = placed.mapTo(mutableSetOf()) { it.slot }
+        val days = placed.mapTo(mutableSetOf()) { it.day }
+        var slot = 1L
+        return placed + completed.sorted().filterNot(days::contains).map { day ->
+            while (slot in slots) slot++
+            MosaicDay(day, slot++, missed = false)
+        }
     }
 
     private fun previousScheduledMissed(day: Long, completed: Set<Long>): Boolean {
@@ -174,7 +190,17 @@ data class HabitProgress(
     val pauses: List<HabitPause> = emptyList(),
     val today: Long = 0L,
     val previousScheduledMissed: Boolean = false,
+    val mosaicDays: List<MosaicDay>? = null,
 ) {
+    val missedToday: Boolean get() = !completedToday && logToday?.missed == true
+
+    internal fun canClearMosaicDay(mark: MosaicDay): Boolean {
+        if (mark.missed) return true
+        if (mark.day !in marks || logs.any { it.day == mark.day && it.completed }) return false
+        val target = habit.targetMinutes ?: return true
+        return sessions.filter { it.day == mark.day }.sumOf { it.durationMillis } < target * MILLIS_PER_MINUTE
+    }
+
     val pauseToday: HabitPause? get() = pauses.firstOrNull { it.covers(today) }
     val logToday: HabitDayLog? get() = logs.firstOrNull { it.day == today }
 }
@@ -395,12 +421,13 @@ interface HabitDao {
         HabitDayLog::class, HabitPause::class, FocusPin::class, FocusPreset::class,
         JournalEntry::class, WeeklyGoalChange::class, WeekTaskMove::class,
     ],
-    version = 12,
+    version = 13,
     autoMigrations = [
         AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3),
         AutoMigration(from = 3, to = 4), AutoMigration(from = 4, to = 5), AutoMigration(from = 5, to = 6),
         AutoMigration(from = 6, to = 7), AutoMigration(from = 7, to = 8), AutoMigration(from = 8, to = 9),
         AutoMigration(from = 9, to = 10), AutoMigration(from = 10, to = 11), AutoMigration(from = 11, to = 12, spec = WeeklyGoalMigration::class),
+        AutoMigration(from = 12, to = 13),
     ],
 )
 abstract class HabitDatabase : RoomDatabase() {

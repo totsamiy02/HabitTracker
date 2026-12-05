@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -21,6 +20,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -126,7 +126,10 @@ private fun HabitCard(progress: HabitProgress, open: () -> Unit) {
 @Composable
 internal fun HabitDayProgress(progress: HabitProgress) {
     val target = progress.habit.targetMinutes
-    if (target == null) {
+    if (progress.missedToday) {
+        Text(stringResource(R.string.habit_missed), color = MaterialTheme.colorScheme.error,
+            fontWeight = FontWeight.SemiBold)
+    } else if (target == null) {
         Text(
             stringResource(if (progress.completedToday) R.string.habit_done else R.string.habit_pending),
             color = MaterialTheme.colorScheme.primary,
@@ -184,7 +187,7 @@ internal fun HabitDetailsScreen(
     saveWeekly: (Int?, () -> Unit) -> Unit,
     changeMosaic: () -> Unit,
     arrangeMosaic: () -> Unit,
-    placeCell: (Long) -> Unit,
+    editCell: (Long, Long?, Boolean) -> Unit,
     flexibleSettings: () -> Unit,
     editPause: (Long?) -> Unit,
     cancelPause: (Long) -> Unit,
@@ -193,154 +196,164 @@ internal fun HabitDetailsScreen(
     changeReminder: () -> Unit,
     markToday: () -> Unit,
     undoToday: () -> Unit,
+    setMissed: (Boolean) -> Unit,
     markPast: () -> Unit,
     openTimer: () -> Unit,
     addTime: () -> Unit,
     history: () -> Unit,
 ) {
-    val timed = progress.habit.targetMinutes != null
-    val archived = progress.habit.archived
+    val habit = progress.habit
+    val timed = habit.targetMinutes != null
+    val archived = habit.archived
     val paused = progress.pauseToday != null
-    val simple = progress.habit.canMarkSimply
-    val canChoose = !archived && !paused && simple && !progress.completedToday
-    val layout = progress.mosaicLayout(allowNext = canChoose)
+    val canEdit = !archived && !writing
+    val canMark = !archived && !paused && !progress.completedToday && !progress.missedToday
+    val layout = remember(progress, canMark) { progress.mosaicLayout(allowNext = canMark) }
+
+    fun tap(cell: Long, missed: Boolean) {
+        val existing = layout.markAt(cell)
+        if (existing != null && progress.canClearMosaicDay(existing) ||
+            existing == null && canMark && (missed || habit.canMarkSimply)
+        ) {
+            editCell(cell, existing?.day, missed)
+        }
+    }
 
     ScreenContent {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(progress.habit.name, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
-            if (progress.habit.description.isNotBlank()) {
-                Text(progress.habit.description, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(habit.name, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+            if (habit.description.isNotBlank()) {
+                Text(habit.description, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Text(
-                if (archived) stringResource(R.string.habit_archived) else scheduleLabel(progress.habit.weekdays),
+                if (archived) stringResource(R.string.habit_archived) else scheduleLabel(habit.weekdays),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        if (archived) {
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                shape = RoundedCornerShape(16.dp),
-            ) {
-                Text(stringResource(R.string.habit_archive_summary), Modifier.padding(14.dp))
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!archived) {
+                HabitActionTile(R.drawable.ic_calendar, stringResource(R.string.habit_another_date), Modifier.weight(1f), canEdit, markPast)
             }
-        } else {
-            if (timed && !paused) HabitDayProgress(progress)
-            WeeklyGoalCard(progress, date, writing, saveWeekly)
-            OutlinedButton(changeReminder, Modifier.fillMaxWidth(), enabled = !writing) {
-                val minute = progress.habit.reminderMinute
-                Text(if (minute == null) stringResource(R.string.reminders_title)
-                    else stringResource(R.string.reminders_summary, planClockLabel(minute)))
-            }
+            HabitActionTile(R.drawable.ic_today, stringResource(R.string.habit_history), Modifier.weight(1f), true, history)
         }
+
         Panel(Modifier.fillMaxWidth()) {
             Column(
-                Modifier.fillMaxWidth().padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                Modifier.fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.mosaic), style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold)
                         Text(
-                            stringResource(R.string.mosaic),
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            stringResource(progress.habit.mosaicPattern.title),
+                            stringResource(habit.mosaicPattern.title),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     if (!archived) {
-                        TextButton(onClick = changeMosaic, enabled = !writing) {
-                            Text(stringResource(R.string.mosaic_change))
+                        TextButton(onClick = changeMosaic, enabled = canEdit) {
+                            Text(stringResource(R.string.mosaic_pattern_action))
                         }
                     }
                 }
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        stringResource(R.string.mosaic_grid_size, layout.side, layout.side),
-                        Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        stringResource(R.string.mosaic_progress, progress.completedDays, layout.capacity),
-                        fontWeight = FontWeight.SemiBold,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(stringResource(R.string.mosaic_grid_size, layout.side, layout.side),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.mosaic_progress, progress.completedDays, layout.capacity),
+                        fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary)
                 }
                 Mosaic(
                     completedDays = progress.completedDays,
                     modifier = Modifier.widthIn(max = minOf(51.dp * layout.side, 400.dp)).fillMaxWidth(),
-                    highlightNext = canChoose,
-                    emphasizeLast = !archived && progress.completedToday,
-                    onMarkToday = if (canChoose && !writing) markToday else null,
+                    highlightNext = canMark && habit.canMarkSimply,
+                    emphasizeDay = progress.today.takeIf { progress.completedToday },
+                    onMarkToday = markToday.takeIf { canEdit && canMark && habit.canMarkSimply },
                     layout = layout,
-                    onCellTap = if (canChoose && !writing) {
-                        { cell -> if (layout.earningAt(cell) > progress.completedDays) placeCell(cell) }
-                    } else null,
+                    onCellTap = if (canEdit) { cell -> tap(cell, false) } else null,
+                    onCellDoubleTap = if (canEdit) { cell -> tap(cell, true) } else null,
                 )
-                if (!archived && (progress.completedDays > 0 || canChoose)) {
-                    TextButton(arrangeMosaic, enabled = !writing) { Text(stringResource(R.string.mosaic_arrange)) }
+                if (!archived) {
+                    Text(
+                        stringResource(if (habit.canMarkSimply) R.string.mosaic_gestures else R.string.mosaic_skip_gesture),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (!progress.mosaicDays.isNullOrEmpty()) {
+                        TextButton(arrangeMosaic, enabled = canEdit) { Text(stringResource(R.string.mosaic_arrange)) }
+                    }
                 }
             }
         }
 
-        if (!archived && progress.completedToday) {
-            Surface(
-                Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-            ) {
-                Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    AppIcon(R.drawable.ic_check)
-                    Text(stringResource(if (timed) R.string.habit_goal_met else R.string.habit_done_today),
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
-
-        if (!archived && !paused) {
-            progress.habit.quantityGoal?.let { HabitQuantityCard(progress, it, writing, recordQuantity) }
-            progress.habit.fallbackRule?.let { HabitFallbackCard(progress, it, writing, markFallback) }
-        }
         if (archived) {
+            Text(stringResource(R.string.habit_archive_summary), color = MaterialTheme.colorScheme.onSurfaceVariant)
             Button(restore, Modifier.fillMaxWidth(), enabled = !writing) { Text(stringResource(R.string.habit_archive_restore)) }
-        } else if (paused) {
+        } else {
+            if (!paused) {
+                if (timed || progress.completedToday || progress.missedToday) HabitDayProgress(progress)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (timed) {
+                        Button(openTimer, Modifier.weight(1f)) { Text(stringResource(R.string.timer_start_from_habit)) }
+                    } else if (habit.canMarkSimply && !progress.completedToday) {
+                        Button(markToday, Modifier.weight(1f), enabled = canEdit) {
+                            Text(stringResource(R.string.habit_mark_today))
+                        }
+                    }
+                    if (progress.missedToday || !progress.completedToday) {
+                        OutlinedButton({ setMissed(!progress.missedToday) }, Modifier.weight(1f), enabled = canEdit) {
+                            Text(stringResource(if (progress.missedToday) R.string.habit_undo_missed else R.string.habit_mark_missed))
+                        }
+                    } else if (progress.today in progress.marks) {
+                        OutlinedButton(undoToday, Modifier.weight(1f), enabled = canEdit) {
+                            Text(stringResource(R.string.habit_undo))
+                        }
+                    }
+                }
+                if (timed) {
+                    TextButton(addTime, Modifier.fillMaxWidth()) { Text(stringResource(R.string.add_time)) }
+                }
+                habit.quantityGoal?.let { HabitQuantityCard(progress, it, writing, recordQuantity) }
+                habit.fallbackRule?.let { HabitFallbackCard(progress, it, writing, markFallback) }
+            }
+            WeeklyGoalCard(progress, date, writing, saveWeekly)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val minute = habit.reminderMinute
+                HabitActionTile(
+                    R.drawable.ic_timer_status,
+                    if (minute == null) stringResource(R.string.reminders_title)
+                    else stringResource(R.string.reminders_summary, planClockLabel(minute)),
+                    Modifier.weight(1f), canEdit, changeReminder,
+                )
+                HabitActionTile(R.drawable.ic_settings, stringResource(R.string.habit_flex_settings),
+                    Modifier.weight(1f), canEdit, flexibleSettings)
+            }
             HabitPauseCard(progress, writing, editPause, cancelPause)
-        } else if (timed) {
-            Button(openTimer, Modifier.fillMaxWidth()) { Text(stringResource(R.string.timer_start_from_habit)) }
-            OutlinedButton(addTime, Modifier.fillMaxWidth()) { Text(stringResource(R.string.add_time)) }
-        } else if (simple && progress.today in progress.marks) {
-            OutlinedButton(undoToday, Modifier.fillMaxWidth(), enabled = !writing) {
-                Text(stringResource(R.string.habit_undo))
-            }
-        } else if (canChoose) {
-            if (layout.capacity > progress.completedDays) {
-                Text(stringResource(R.string.mosaic_arrange_mark), Modifier.fillMaxWidth(),
-                    textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Button(markToday, Modifier.fillMaxWidth(), enabled = !writing) {
-                Text(stringResource(R.string.habit_mark_today))
-            }
         }
-        if (!archived) {
-            OutlinedButton(markPast, Modifier.fillMaxWidth(), enabled = !writing) {
-                Text(stringResource(R.string.habit_mark_past))
-            }
-            if (!paused) HabitPauseCard(progress, writing, editPause, cancelPause)
-            OutlinedButton(flexibleSettings, Modifier.fillMaxWidth(), enabled = !writing) {
-                Text(stringResource(R.string.habit_flex_settings))
-            }
+    }
+}
+
+@Composable
+private fun HabitActionTile(icon: Int, label: String, modifier: Modifier, enabled: Boolean, open: () -> Unit) {
+    Surface(
+        onClick = open,
+        modifier = modifier,
+        enabled = enabled,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Row(
+            Modifier.padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AppIcon(icon, Modifier.size(20.dp))
+            Text(label, style = MaterialTheme.typography.labelLarge)
         }
-        FilledTonalButton(history, Modifier.fillMaxWidth()) { Text(stringResource(R.string.habit_history)) }
     }
 }
